@@ -1,0 +1,3461 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Neural Atlas — 3D Brain Explorer</title>
+
+  <!-- Distinctive font pairing: Space Mono (clinical/technical) + Lexend (readable sans) -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Space+Mono:ital,wght@0,400;0,700;1,400&family=Lexend:wght@300;400;500;600&display=swap" rel="stylesheet" />
+
+  <style>
+    /* =========================================================
+       DESIGN SYSTEM — CSS CUSTOM PROPERTIES
+       ========================================================= */
+    :root {
+      /* Palette: deep-space dark with bioluminescent accents */
+      --bg:            #05080e;
+      --panel-bg:      rgba(7, 11, 22, 0.94);
+      --panel-border:  rgba(80, 160, 240, 0.1);
+      --glass-shine:   rgba(255, 255, 255, 0.03);
+
+      --accent:        #38bdf8;   /* sky-blue primary */
+      --accent-dim:    rgba(56, 189, 248, 0.18);
+      --accent-glow:   rgba(56, 189, 248, 0.35);
+
+      --text:          #b8cfe8;
+      --text-bright:   #e8f4ff;
+      --text-muted:    #3d5570;
+      --text-dim:      #1e2d3d;
+
+      /* Category brand colors */
+      --col-brainstem: #f97316;   /* warm orange */
+      --col-limbic:    #a855f7;   /* violet */
+      --col-basal:     #22d3ee;   /* cyan */
+      --col-cranial:   #fbbf24;   /* amber */
+
+      /* Layout */
+      --panel-w:  288px;
+      --info-h:   148px;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    html, body {
+      width: 100%; height: 100%;
+      overflow: hidden;
+      background: var(--bg);
+      font-family: 'Lexend', sans-serif;
+      color: var(--text);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* =========================================================
+       WEBGL CANVAS — full-screen base layer
+       ========================================================= */
+    #brain-canvas {
+      position: fixed;
+      inset: 0;
+      display: block;
+      width: 100%;
+      height: 100%;
+      /* subtle vignette through box-shadow on a transparent overlay instead */
+    }
+
+    /* Vignette overlay */
+    #vignette {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 1;
+      background: radial-gradient(ellipse at center,
+        transparent 40%,
+        rgba(5, 8, 14, 0.6) 100%);
+    }
+
+    /* =========================================================
+       LOADING OVERLAY
+       ========================================================= */
+    #loading {
+      position: fixed;
+      inset: 0;
+      background: var(--bg);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      z-index: 200;
+      transition: opacity 0.7s ease;
+    }
+    #loading.fade-out {
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .loading-icon {
+      font-size: 2.8rem;
+      animation: loading-bob 2s ease-in-out infinite;
+      filter: drop-shadow(0 0 20px rgba(56,189,248,0.4));
+    }
+    @keyframes loading-bob {
+      0%, 100% { transform: translateY(0) scale(1);   opacity: 0.5; }
+      50%       { transform: translateY(-6px) scale(1.05); opacity: 1;   }
+    }
+
+    .loading-label {
+      font-family: 'Space Mono', monospace;
+      font-size: 0.6rem;
+      letter-spacing: 0.35em;
+      text-transform: uppercase;
+      color: var(--accent);
+      margin-top: 1.6rem;
+    }
+
+    .loading-sub {
+      font-size: 0.72rem;
+      color: var(--text-muted);
+      margin-top: 0.5rem;
+      font-weight: 300;
+    }
+
+    .loading-track {
+      width: 180px;
+      height: 2px;
+      background: rgba(56,189,248,0.1);
+      border-radius: 2px;
+      overflow: hidden;
+      margin-top: 1.6rem;
+    }
+    .loading-fill {
+      height: 100%;
+      background: var(--accent);
+      border-radius: 2px;
+      animation: loading-fill 2s ease-in-out infinite;
+      box-shadow: 0 0 8px var(--accent);
+    }
+    @keyframes loading-fill {
+      0%   { width: 5%;   opacity: 0.6; }
+      50%  { width: 90%;  opacity: 1;   }
+      100% { width: 5%;   opacity: 0.6; }
+    }
+
+    /* File picker card */
+    #file-picker {
+      position: fixed;
+      inset: 0;
+      background: var(--bg);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      z-index: 300;
+      transition: opacity 0.5s ease;
+    }
+    #file-picker.fade-out {
+      opacity: 0;
+      pointer-events: none;
+    }
+    .picker-card {
+      background: rgba(255,255,255,0.03);
+      border: 1px solid var(--panel-border);
+      border-radius: 16px;
+      padding: 44px 52px;
+      text-align: center;
+      max-width: 420px;
+    }
+    .picker-icon { font-size: 3rem; margin-bottom: 18px; filter: drop-shadow(0 0 20px rgba(56,189,248,0.4)); }
+    .picker-title {
+      font-size: 1.2rem; font-weight: 600;
+      color: var(--text-bright); margin-bottom: 8px;
+    }
+    .picker-sub {
+      font-size: 0.78rem; color: var(--text-muted);
+      margin-bottom: 28px; font-weight: 300; line-height: 1.6;
+    }
+    .picker-btn {
+      display: inline-block;
+      font-family: 'Space Mono', monospace;
+      font-size: 0.65rem;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      padding: 13px 28px;
+      background: var(--accent-dim);
+      border: 1px solid rgba(56,189,248,0.35);
+      border-radius: 8px;
+      color: var(--accent);
+      cursor: pointer;
+      transition: all 0.18s;
+    }
+    .picker-btn:hover {
+      background: rgba(56,189,248,0.25);
+      box-shadow: 0 0 20px var(--accent-dim);
+    }
+    .picker-note {
+      font-size: 0.65rem; color: var(--text-dim);
+      margin-top: 18px; font-family: 'Space Mono', monospace;
+    }
+    #file-input { display: none; }
+
+    /* =========================================================
+       SIDE PANEL
+       ========================================================= */
+    #panel {
+      position: fixed;
+      top: 0; left: 0;
+      width: var(--panel-w);
+      height: 100vh;
+      background: var(--panel-bg);
+      border-right: 1px solid var(--panel-border);
+      backdrop-filter: blur(24px) saturate(1.4);
+      -webkit-backdrop-filter: blur(24px) saturate(1.4);
+      display: flex;
+      flex-direction: column;
+      z-index: 10;
+      overflow: hidden;
+    }
+
+    /* Subtle top-edge glow line */
+    #panel::before {
+      content: '';
+      position: absolute;
+      top: 0; left: 0; right: 0;
+      height: 1px;
+      background: linear-gradient(90deg, transparent, var(--accent-glow), transparent);
+    }
+
+    /* --- Panel Header --- */
+    .panel-header {
+      padding: 22px 18px 16px;
+      border-bottom: 1px solid var(--panel-border);
+      flex-shrink: 0;
+      background: var(--glass-shine);
+    }
+
+    .panel-eyebrow {
+      font-family: 'Space Mono', monospace;
+      font-size: 0.55rem;
+      letter-spacing: 0.3em;
+      text-transform: uppercase;
+      color: var(--accent);
+      margin-bottom: 3px;
+    }
+
+    .panel-title {
+      font-size: 1.05rem;
+      font-weight: 600;
+      color: var(--text-bright);
+      letter-spacing: -0.01em;
+    }
+
+    /* Search */
+    .search-row {
+      position: relative;
+      margin-top: 14px;
+    }
+    .search-icon {
+      position: absolute;
+      left: 10px; top: 50%;
+      transform: translateY(-50%);
+      font-size: 0.72rem;
+      color: var(--text-muted);
+      pointer-events: none;
+      font-family: 'Space Mono', monospace;
+    }
+    #search-input {
+      width: 100%;
+      padding: 8px 10px 8px 30px;
+      background: rgba(255,255,255,0.04);
+      border: 1px solid var(--panel-border);
+      border-radius: 7px;
+      font-family: 'Lexend', sans-serif;
+      font-size: 0.78rem;
+      color: var(--text);
+      outline: none;
+      transition: border-color 0.2s, box-shadow 0.2s;
+    }
+    #search-input::placeholder { color: var(--text-muted); }
+    #search-input:focus {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px var(--accent-dim);
+    }
+
+    .panel-meta {
+      font-family: 'Space Mono', monospace;
+      font-size: 0.55rem;
+      color: var(--text-dim);
+      margin-top: 8px;
+      letter-spacing: 0.05em;
+    }
+
+    /* --- Parts List (scrollable) --- */
+    #parts-list {
+      flex: 1;
+      overflow-y: auto;
+      padding: 6px 0 4px;
+      min-height: 0;       /* required for flex children to scroll correctly */
+    }
+    #parts-list::-webkit-scrollbar { width: 3px; }
+    #parts-list::-webkit-scrollbar-track { background: transparent; }
+    #parts-list::-webkit-scrollbar-thumb {
+      background: rgba(80,160,240,0.15);
+      border-radius: 3px;
+    }
+
+    /* Category section */
+    .cat-section { margin-bottom: 2px; }
+
+    .cat-header {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      padding: 9px 18px;
+      cursor: pointer;
+      user-select: none;
+      transition: background 0.15s;
+    }
+    .cat-header:hover { background: rgba(255,255,255,0.025); }
+
+    .cat-dot {
+      width: 7px; height: 7px;
+      border-radius: 50%;
+      flex-shrink: 0;
+      transition: box-shadow 0.2s;
+    }
+    .cat-header:hover .cat-dot { box-shadow: 0 0 8px currentColor; }
+
+    .cat-label {
+      font-family: 'Space Mono', monospace;
+      font-size: 0.58rem;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: var(--text-muted);
+      flex: 1;
+    }
+
+    .cat-badge {
+      font-family: 'Space Mono', monospace;
+      font-size: 0.52rem;
+      color: var(--text-dim);
+      background: rgba(255,255,255,0.04);
+      border: 1px solid rgba(255,255,255,0.06);
+      border-radius: 3px;
+      padding: 1px 5px;
+    }
+
+    .cat-chevron {
+      font-size: 0.55rem;
+      color: var(--text-muted);
+      transition: transform 0.22s ease;
+    }
+    .cat-header.is-collapsed .cat-chevron { transform: rotate(-90deg); }
+
+    /* Collapsible items wrapper */
+    .cat-items {
+      overflow: hidden;
+      transition: max-height 0.28s ease;
+    }
+    .cat-items.is-collapsed { max-height: 0 !important; }
+
+    /* Individual part row */
+    .part-item {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 7px 18px 7px 32px;
+      cursor: pointer;
+      transition: background 0.15s;
+      border-left: 2px solid transparent;
+      margin-left: -1px; /* overlap panel border */
+    }
+    .part-item:hover { background: rgba(255,255,255,0.035); }
+    .part-item.is-selected {
+      background: rgba(56,189,248,0.07);
+      border-left-color: var(--accent);
+      padding-left: 30px;
+    }
+    .part-item.is-hidden { display: none; }
+
+    .part-pip {
+      width: 5px; height: 5px;
+      border-radius: 50%;
+      flex-shrink: 0;
+      opacity: 0.5;
+      transition: opacity 0.2s, box-shadow 0.2s;
+    }
+    .part-item.is-selected .part-pip,
+    .part-item:hover .part-pip {
+      opacity: 1;
+      box-shadow: 0 0 5px currentColor;
+    }
+
+    .part-label {
+      font-size: 0.85rem;
+      font-weight: 400;
+      color: #b8cfe8;
+      flex: 1;
+      transition: color 0.15s;
+    }
+    .part-item.is-selected .part-label {
+      color: #ffffff;
+      font-weight: 500;
+    }
+
+    /* =========================================================
+       INFO PANEL — slides up from bottom when part selected
+       ========================================================= */
+    #info-panel {
+      position: fixed;
+      bottom: 0;
+      left: var(--panel-w);
+      right: 0;
+      background: var(--panel-bg);
+      border-top: 1px solid var(--panel-border);
+      backdrop-filter: blur(24px);
+      -webkit-backdrop-filter: blur(24px);
+      z-index: 25;           /* above drill panel (z-index:20) */
+      transform: translateY(100%);
+      transition: transform 0.38s cubic-bezier(0.16, 1, 0.3, 1);
+      max-height: 42vh;
+      display: flex;
+      flex-direction: column;
+    }
+    #info-panel.is-visible { transform: translateY(0); }
+
+    /* glow line at top of info panel */
+    #info-panel::before {
+      content: '';
+      position: absolute;
+      top: 0; left: 0; right: 0;
+      height: 1px;
+      background: linear-gradient(90deg, transparent, var(--accent-glow) 40%, transparent);
+      pointer-events: none;
+    }
+
+    /* Fixed header row — does NOT scroll */
+    .info-header {
+      flex-shrink: 0;
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      padding: 14px 18px 8px 28px;
+      border-bottom: 1px solid rgba(255,255,255,0.04);
+    }
+
+    .info-header-text { flex: 1; min-width: 0; }
+
+    /* Scrollable description body */
+    .info-body {
+      flex: 1;
+      overflow-y: auto;
+      padding: 12px 28px 18px 28px;
+    }
+    .info-body::-webkit-scrollbar { width: 4px; }
+    .info-body::-webkit-scrollbar-track { background: transparent; }
+    .info-body::-webkit-scrollbar-thumb {
+      background: rgba(56,189,248,0.2);
+      border-radius: 4px;
+    }
+    .info-body::-webkit-scrollbar-thumb:hover {
+      background: rgba(56,189,248,0.4);
+    }
+
+    .info-crumb {
+      font-family: 'Space Mono', monospace;
+      font-size: 0.55rem;
+      letter-spacing: 0.15em;
+      text-transform: uppercase;
+      color: var(--text-muted);
+      margin-bottom: 4px;
+    }
+    .info-crumb-cat { font-weight: 700; }
+
+    .info-title {
+      font-size: 1.1rem;
+      font-weight: 600;
+      color: #ffffff;
+      letter-spacing: -0.01em;
+    }
+
+    .info-desc {
+      font-size: 0.88rem;
+      font-weight: 300;
+      color: #c8dff5;
+      line-height: 1.78;
+    }
+
+    /* Action buttons — fixed, in the header row */
+    .info-actions {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      margin-left: 16px;
+      flex-shrink: 0;
+    }
+
+    /* =========================================================
+       BUTTONS
+       ========================================================= */
+    .btn {
+      font-family: 'Space Mono', monospace;
+      font-size: 0.57rem;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      padding: 7px 14px;
+      border-radius: 5px;
+      cursor: pointer;
+      border: 1px solid;
+      transition: all 0.18s;
+      white-space: nowrap;
+    }
+    .btn-primary {
+      background: var(--accent-dim);
+      border-color: rgba(56,189,248,0.35);
+      color: var(--accent);
+    }
+    .btn-primary:hover {
+      background: rgba(56,189,248,0.25);
+      box-shadow: 0 0 14px var(--accent-dim);
+    }
+    .btn-ghost {
+      background: transparent;
+      border-color: var(--panel-border);
+      color: var(--text-muted);
+    }
+    .btn-ghost:hover {
+      border-color: var(--text-muted);
+      color: var(--text);
+    }
+
+    /* =========================================================
+       HUD ELEMENTS (top-left and top-right)
+       ========================================================= */
+
+    /* Reset View — top of viewport, just right of panel */
+    #btn-reset {
+      position: fixed;
+      top: 18px;
+      left: calc(var(--panel-w) + 18px);
+      z-index: 10;
+    }
+
+    /* Explode slider — pinned at the bottom of the sidebar column */
+    #explode-panel {
+      flex-shrink: 0;
+      display: none;                /* shown after OBJ loads */
+      flex-direction: column;
+      gap: 0;
+      padding: 14px 18px 18px;
+      border-top: 1px solid var(--panel-border);
+      background: var(--glass-shine);
+    }
+    #explode-panel .explode-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 10px;
+    }
+    #explode-panel .explode-label {
+      font-family: 'Space Mono', monospace;
+      font-size: 0.55rem;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: var(--accent);
+    }
+    #explode-val {
+      font-family: 'Space Mono', monospace;
+      font-size: 0.6rem;
+      color: var(--text-muted);
+      min-width: 28px;
+      text-align: right;
+    }
+    #explode-slider {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 3px;
+      border-radius: 2px;
+      background: linear-gradient(90deg,
+        var(--accent) var(--pct, 0%),
+        rgba(255,255,255,0.08) var(--pct, 0%));
+      outline: none;
+      cursor: pointer;
+    }
+    #explode-slider::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      width: 14px; height: 14px;
+      border-radius: 50%;
+      background: var(--accent);
+      box-shadow: 0 0 8px rgba(56,189,248,0.55);
+      cursor: grab;
+      transition: transform 0.12s ease;
+    }
+    #explode-slider::-webkit-slider-thumb:active { transform: scale(1.25); cursor: grabbing; }
+    #explode-slider::-moz-range-thumb {
+      width: 14px; height: 14px;
+      border-radius: 50%;
+      border: none;
+      background: var(--accent);
+      box-shadow: 0 0 8px rgba(56,189,248,0.55);
+      cursor: grab;
+    }
+    #explode-endpoints {
+      display: flex;
+      justify-content: space-between;
+      margin-top: 5px;
+    }
+    #explode-endpoints span {
+      font-family: 'Space Mono', monospace;
+      font-size: 0.48rem;
+      color: var(--text-dim);
+    }
+
+    /* Controls hint — top-right corner */
+    #controls-hint {
+      position: fixed;
+      top: 18px;
+      right: 18px;
+      font-family: 'Space Mono', monospace;
+      font-size: 0.52rem;
+      letter-spacing: 0.08em;
+      line-height: 2;
+      color: var(--text-dim);
+      text-align: right;
+      z-index: 10;
+      pointer-events: none;
+    }
+    .hint-key {
+      display: inline-block;
+      background: rgba(255,255,255,0.04);
+      border: 1px solid rgba(255,255,255,0.07);
+      border-radius: 3px;
+      padding: 0px 4px;
+      margin-right: 4px;
+      font-size: 0.5rem;
+    }
+
+    /* =========================================================
+       HOVER TOOLTIP
+       ========================================================= */
+    #tooltip {
+      position: fixed;
+      pointer-events: none;
+      z-index: 50;
+      opacity: 0;
+      transition: opacity 0.12s;
+      background: rgba(7, 11, 22, 0.96);
+      border: 1px solid var(--panel-border);
+      border-radius: 7px;
+      padding: 8px 12px;
+      backdrop-filter: blur(12px);
+      /* subtle left-side accent bar injected via box-shadow */
+    }
+    #tooltip.is-visible { opacity: 1; }
+
+    .tt-name {
+      font-size: 0.8rem;
+      font-weight: 500;
+      color: var(--text-bright);
+    }
+    .tt-cat {
+      font-family: 'Space Mono', monospace;
+      font-size: 0.53rem;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      margin-top: 2px;
+    }
+    .tt-hint {
+      font-size: 0.62rem;
+      color: var(--text-dim);
+      margin-top: 4px;
+    }
+
+    /* =========================================================
+       CATEGORY LEGEND — small chips bottom-left above panel edge
+       ========================================================= */
+    #legend {
+      position: fixed;
+      bottom: 18px;
+      left: calc(var(--panel-w) + 18px);
+      z-index: 10;
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      max-width: calc(100vw - var(--panel-w) - 200px);
+      pointer-events: none;
+    }
+    .legend-chip {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      background: rgba(7,11,22,0.8);
+      border: 1px solid var(--panel-border);
+      border-radius: 4px;
+      padding: 4px 8px;
+      backdrop-filter: blur(8px);
+    }
+    .legend-dot {
+      width: 6px; height: 6px;
+      border-radius: 50%;
+    }
+    .legend-label {
+      font-family: 'Space Mono', monospace;
+      font-size: 0.5rem;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--text-muted);
+    }
+
+    /* =========================================================
+       SELECTED PART INDICATOR — small tag near top-center
+       ========================================================= */
+    #selected-tag {
+      position: fixed;
+      top: 18px;
+      left: 50%;
+      transform: translateX(-50%) translateY(-60px);
+      z-index: 10;
+      background: rgba(7,11,22,0.9);
+      border: 1px solid var(--panel-border);
+      border-radius: 20px;
+      padding: 6px 16px;
+      backdrop-filter: blur(12px);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      transition: transform 0.35s cubic-bezier(0.16, 1, 0.3, 1);
+      pointer-events: none;
+    }
+    #selected-tag.is-visible {
+      transform: translateX(-50%) translateY(0);
+    }
+    .st-dot {
+      width: 6px; height: 6px;
+      border-radius: 50%;
+    }
+    .st-label {
+      font-family: 'Space Mono', monospace;
+      font-size: 0.6rem;
+      letter-spacing: 0.08em;
+      color: var(--text);
+    }
+
+
+    /* =========================================================
+       DRILL-DOWN PANEL — draggable & collapsible tab
+       ========================================================= */
+    #drill-panel {
+      position: fixed;
+      top: 60px;
+      left: calc(var(--panel-w) + 14px);
+      z-index: 20;
+      width: 248px;
+      background: rgba(5, 9, 18, 0.97);
+      border: 1px solid var(--panel-border);
+      border-radius: 10px;
+      backdrop-filter: blur(28px);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.22s ease;
+      box-shadow: 0 12px 40px rgba(0,0,0,0.55);
+    }
+    #drill-panel.is-visible  { opacity: 1; pointer-events: all; }
+    #drill-panel.is-collapsed #drill-body { display: none; }
+    #drill-panel.is-collapsed .drill-header { border-radius: 10px; border-bottom: none; }
+
+    #drill-body {
+      max-height: 38vh;
+      overflow-y: auto;
+      overflow-x: hidden;
+      padding-bottom: 10px;
+    }
+    #drill-body::-webkit-scrollbar { width: 3px; }
+    #drill-body::-webkit-scrollbar-thumb { background:rgba(255,255,255,0.1); border-radius:3px; }
+
+    .drill-header {
+      padding: 9px 10px;
+      border-bottom: 1px solid var(--panel-border);
+      border-radius: 10px 10px 0 0;
+      display: flex; align-items: center; gap: 7px;
+      cursor: grab; background: rgba(5,9,18,0.99);
+    }
+    .drill-header:active { cursor: grabbing; }
+
+    .drill-title {
+      font-family: 'Space Mono', monospace;
+      font-size: 0.58rem; letter-spacing: 0.1em;
+      text-transform: uppercase; color: var(--accent);
+      flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .drill-hbtn {
+      font-size: 0.7rem; color: var(--text-muted);
+      cursor: pointer;
+      background: rgba(255,255,255,0.05);
+      border: 1px solid rgba(255,255,255,0.08);
+      border-radius: 4px; width: 22px; height: 22px;
+      display: flex; align-items: center; justify-content: center;
+      flex-shrink: 0; transition: color 0.15s, background 0.15s;
+      font-family: 'Space Mono', monospace;
+    }
+    .drill-hbtn:hover { color: var(--text-bright); background: rgba(255,255,255,0.12); }
+
+    .drill-lobe-header {
+      display: flex; align-items: center; gap: 8px;
+      padding: 9px 12px 6px; cursor: pointer; user-select: none;
+    }
+    .drill-lobe-bar  { width: 3px; height: 13px; border-radius: 2px; flex-shrink: 0; }
+    .drill-lobe-name {
+      font-family: 'Space Mono', monospace;
+      font-size: 0.58rem; letter-spacing: 0.1em;
+      text-transform: uppercase; flex: 1;
+    }
+    .drill-lobe-chevron { font-size: 0.5rem; color: var(--text-muted); transition: transform 0.18s; }
+    .drill-lobe-header.collapsed .drill-lobe-chevron { transform: rotate(-90deg); }
+    .drill-lobe-items.collapsed { display: none; }
+
+    .drill-chip {
+      display: flex; align-items: center; gap: 9px;
+      padding: 8px 12px 8px 22px;
+      cursor: pointer; transition: background 0.12s;
+      border-left: 2px solid transparent;
+    }
+    .drill-chip:hover { background: rgba(255,255,255,0.05); }
+    .drill-chip.is-active { background: rgba(236,72,153,0.09); border-left-color: #ec4899; }
+    .drill-chip-dot {
+      width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; opacity: 0.5;
+      transition: opacity 0.15s, box-shadow 0.15s;
+    }
+    .drill-chip:hover .drill-chip-dot,
+    .drill-chip.is-active .drill-chip-dot { opacity: 1; box-shadow: 0 0 6px currentColor; }
+    .drill-chip-label {
+      font-size: 0.85rem; color: #c8dff5; font-weight: 400; line-height: 1.35;
+    }
+    .drill-chip.is-active .drill-chip-label { color: #ffffff; font-weight: 500; }
+  </style>
+  </style>
+</head>
+<body>
+
+  <!-- === WEBGL CANVAS === -->
+  <canvas id="brain-canvas"></canvas>
+  <div id="vignette"></div>
+
+  <!-- === FILE PICKER === -->
+  <div id="file-picker">
+    <div class="picker-card">
+      <div class="picker-icon">🧠</div>
+      <div class="picker-title">Neural Atlas</div>
+      <div class="picker-sub">Select <strong style="color:var(--text)">brain_part_274.obj</strong> to begin. No server needed — runs entirely in your browser.</div>
+      <label class="picker-btn" for="file-input">⊕ Choose OBJ File</label>
+      <input type="file" id="file-input" accept=".obj" onchange="handleFileSelect(this)" />
+      <div class="picker-note" id="obj-status">brain_part_274.obj · local file · never uploaded</div>
+    </div>
+  </div>
+
+  <!-- === LOADING OVERLAY === -->
+  <div id="loading" style="display:none;">
+    <div class="loading-icon">🧠</div>
+    <div class="loading-label">Neural Atlas</div>
+    <div class="loading-sub">Parsing 3D mesh — this may take a moment</div>
+    <div class="loading-track"><div class="loading-fill"></div></div>
+  </div>
+
+  <!-- === HOVER TOOLTIP === -->
+  <div id="tooltip">
+    <div class="tt-name" id="tt-name"></div>
+    <div class="tt-cat"  id="tt-cat"></div>
+    <div class="tt-hint">Click to select &amp; focus</div>
+  </div>
+
+  <!-- === SIDE PANEL === -->
+  <aside id="panel">
+    <div class="panel-header">
+      <div class="panel-eyebrow">Neural Atlas</div>
+      <div class="panel-title">3D Brain Explorer</div>
+      <div class="search-row">
+        <span class="search-icon">⌕</span>
+        <input
+          type="text"
+          id="search-input"
+          placeholder="Search structures…"
+          autocomplete="off"
+          oninput="filterParts(this.value)"
+        />
+      </div>
+      <div class="panel-meta" id="panel-meta">— structures loaded</div>
+    </div>
+    <!-- Systems overview section — always visible after load -->
+    <div id="systems-list" style="display:none;border-bottom:1px solid var(--panel-border);padding-bottom:4px">
+      <div class="cat-header" style="cursor:default;pointer-events:none">
+        <div class="cat-dot" style="background:#94a3b8;box-shadow:0 0 5px #94a3b855"></div>
+        <span class="cat-label">Brain Systems</span>
+      </div>
+    </div>
+    <div id="parts-list"></div>
+
+    <!-- Anatomy expansion slider — shown after brain loads, pinned at sidebar bottom -->
+    <div id="explode-panel">
+      <div class="explode-header">
+        <span class="explode-label">⬡ Anatomy Expansion</span>
+        <span id="explode-val">0%</span>
+      </div>
+      <input id="explode-slider" type="range" min="0" max="100" value="0"
+             oninput="
+               updateExplode(this.value);
+               document.getElementById('explode-val').textContent = this.value + '%';
+               this.style.setProperty('--pct', this.value + '%');
+             " />
+      <div id="explode-endpoints">
+        <span>Assembled</span>
+        <span>Exploded</span>
+      </div>
+    </div>
+  </aside>
+
+  <!-- === INFO PANEL (slides up on select) === -->
+  <div id="info-panel">
+    <div class="info-header">
+      <div class="info-header-text">
+        <div class="info-crumb" id="info-crumb"></div>
+        <div class="info-title" id="info-title"></div>
+      </div>
+      <div class="info-actions">
+        <button class="btn btn-primary" onclick="focusOnSelected()">⊙ Focus</button>
+        <button class="btn btn-ghost"   onclick="deselectPart()">✕ Dismiss</button>
+      </div>
+    </div>
+    <div class="info-body">
+      <div class="info-desc" id="info-desc"></div>
+    </div>
+  </div>
+
+  <!-- === DRILL-DOWN PANEL — draggable, collapsible === -->
+  <div id="drill-panel">
+    <div class="drill-header" id="drill-drag-handle">
+      <span class="drill-title" id="drill-title">Regions</span>
+      <button class="drill-hbtn" id="drill-toggle-btn" title="Minimise" onclick="toggleDrillCollapse()">−</button>
+      <button class="drill-hbtn" title="Close" onclick="hideDrillPanel()">✕</button>
+    </div>
+    <div id="drill-body"></div>
+  </div>
+
+  <!-- === HUD: Reset view === -->
+  <div id="btn-reset">
+    <button class="btn btn-ghost" onclick="resetView()">⟳ Reset View</button>
+  </div>
+
+  <!-- (explode slider is in the sidebar — see #panel) -->
+
+  <!-- === HUD: Controls hint === -->
+  <div id="controls-hint">
+    <span class="hint-key">DRAG</span>ROTATE<br>
+    <span class="hint-key">SCROLL</span>ZOOM<br>
+    <span class="hint-key">RIGHT</span>PAN<br>
+    <span class="hint-key">ARROWS</span>PAN<br>
+    <span class="hint-key">CLICK</span>SELECT
+  </div>
+
+  <!-- === Selected part floating tag === -->
+  <div id="selected-tag">
+    <div class="st-dot" id="st-dot"></div>
+    <div class="st-label" id="st-label"></div>
+  </div>
+
+  <!-- === Category legend === -->
+  <div id="legend">
+    <div class="legend-chip">
+      <div class="legend-dot" style="background:#ec4899"></div>
+      <span class="legend-label">Cerebral Cortex</span>
+    </div>
+    <div class="legend-chip">
+      <div class="legend-dot" style="background:#10b981"></div>
+      <span class="legend-label">Structures</span>
+    </div>
+    <div class="legend-chip">
+      <div class="legend-dot" style="background:#f97316"></div>
+      <span class="legend-label">Brain Stem</span>
+    </div>
+    <div class="legend-chip">
+      <div class="legend-dot" style="background:#a855f7"></div>
+      <span class="legend-label">Limbic</span>
+    </div>
+    <div class="legend-chip">
+      <div class="legend-dot" style="background:#22d3ee"></div>
+      <span class="legend-label">Basal Ganglia</span>
+    </div>
+    <div class="legend-chip">
+      <div class="legend-dot" style="background:#fbbf24"></div>
+      <span class="legend-label">Cranial Nerves</span>
+    </div>
+  </div>
+
+
+  <!-- ============================================================
+       THREE.JS DEPENDENCIES  (r128 — classic global-scope builds)
+       ============================================================ -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/OBJLoader.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/utils/BufferGeometryUtils.js"></script>
+  <!-- GSAP removed — camera uses built-in eased lerp (no external dependency) -->
+
+  <script>
+  // (selectVirtualPart is defined below and exposed as window.selectVirtualPart at bottom)
+
+  /* ================================================================
+     BRAIN PART DATABASE
+     - category:  key into CATEGORIES
+     - label:     human-readable display name
+     - desc:      anatomical description shown in the info panel
+  ================================================================ */
+  const CATEGORIES = {
+    cerebral_cortex: { label: 'Cerebral Cortex',  color: '#ec4899', hex: 0xec4899 },
+    structures:      { label: 'Structures',        color: '#10b981', hex: 0x10b981 },
+    brain_stem:      { label: 'Brain Stem',        color: '#f97316', hex: 0xf97316 },
+    limbic_system:   { label: 'Limbic System',     color: '#a855f7', hex: 0xa855f7 },
+    basal_ganglia:   { label: 'Basal Ganglia',     color: '#22d3ee', hex: 0x22d3ee },
+    cranial_nerves:  { label: 'Cranial Nerves',    color: '#fbbf24', hex: 0xfbbf24 }
+  };
+
+  // Keyed by the exact OBJ object name (from "o <name>" directives)
+  // Keyed by the exact OBJ object name (from "o <n>" directives)
+  const PART_DB = {
+
+    /* ── BRAIN STEM ─────────────────────────────────────────── */
+    'Brain-brain_stem-midbrain': {
+      category: 'brain_stem', label: 'Midbrain',
+      desc: 'The midbrain (mesencephalon) sits at the very top of the brain stem, acting as a crucial relay station between the higher cortex and the lower brain. It governs auditory and visual reflexes — including the automatic snap of your head toward a sudden loud sound — and precisely controls all eye movements. Crucially, it houses the Ventral Tegmental Area (VTA) and the upper portion of the substantia nigra, both the brain\'s primary dopamine factories. As the course explains, dopamine neurons here fire when something unexpectedly rewarding happens, creating a "prediction error" signal that drives learning — the direct biological inspiration for Reinforcement Learning (RL) and RLHF in AI. It also contains the red nucleus, coordinating limb movements with the cerebellum — a clear example of the brain\'s Mixture of Experts principle: specialist regions working in parallel, each activated only when needed.'
+    },
+    'Brain-brain_stem-pons': {
+      category: 'brain_stem', label: 'Pons',
+      desc: 'The pons (Latin for "bridge") earns its name by physically connecting the cerebrum above to the cerebellum behind, acting as a major two-way highway for motor and sensory signals. It plays an essential role in regulating the rhythm of breathing, coordinating the transition into REM sleep — the dream stage where the hippocampus replays and consolidates the day\'s memories — and processing facial sensation. The pons houses the nuclei for cranial nerves V through VIII, making it critical for hearing, balance, and facial movement. Like the brain stem as a whole, the pons is part of what the course calls the "autopilot": running vital processes completely outside conscious control, 24 hours a day, without a single deliberate thought. This is the brain\'s most ancient and reliable operating system.'
+    },
+    'Brain-brain_stem-medulla_oblongata': {
+      category: 'brain_stem', label: 'Medulla Oblongata',
+      desc: 'The medulla oblongata is the lowest segment of the brain stem, sitting just above where the brain transitions into the spinal cord. It is the body\'s most fundamental life-support system, directly controlling heart rate, blood pressure, and the rhythm of every breath — all completely outside conscious awareness. The medulla also coordinates protective reflexes such as swallowing, coughing, sneezing, and vomiting. This is the very core of the brain\'s "autopilot": ancient, deeply reliable circuits that keep you alive whether you are awake, asleep, or fully unconscious. In AI terms, there is no equivalent — no LLM has a mechanism that monitors and maintains the system running it. Damage to the medulla is typically fatal, which is why blunt trauma to the back of the neck is so dangerous. It is the oldest and most conserved part of the vertebrate brain, present in essentially the same form for hundreds of millions of years.'
+    },
+
+    /* ── LIMBIC SYSTEM ──────────────────────────────────────── */
+    'Brain-limbic_system-hippocampus-hippocampus': {
+      category: 'limbic_system', label: 'Hippocampus',
+      desc: 'Named after the Greek for seahorse due to its curved shape, the hippocampus is the brain\'s central memory-formation engine. It converts fleeting short-term experiences into stable long-term memories through a process called consolidation — which happens largely during deep sleep as the hippocampus "replays" the day\'s events and transfers them to the cortex. The course highlights the famous case of patient H.M. (Henry Molaison), who had both hippocampi removed in 1953 to treat epilepsy. He could never again form a new long-term memory — proving the hippocampus is essential for episodic memory. London taxi drivers who memorise thousands of streets have measurably larger hippocampi — a striking example of neuroplasticity in action. In AI terms, the hippocampus most closely resembles a RAG (Retrieval-Augmented Generation) system: actively encoding, indexing, and retrieving specific experiences on demand, rather than embedding everything statically into weights.'
+    },
+    'Brain-limbic_system-hippocampus-dentate_gyrus': {
+      category: 'limbic_system', label: 'Dentate Gyrus',
+      desc: 'The dentate gyrus is one of only two or three regions in the entire adult brain where neurogenesis — the birth of brand new neurons — continues throughout life. This ongoing neuron production is critical for pattern separation: the ability to distinguish between two very similar memories so they do not blur together, like telling apart two different Tuesday afternoons. The dentate gyrus receives rich input from the entorhinal cortex and feeds processed information forward into the hippocampus. Chronic stress, depression, and sleep deprivation all suppress neurogenesis here — which may explain the memory and mood disruptions these conditions cause. In AI terms, pattern separation maps onto the unsolved problem of catastrophic forgetting: when a neural network learns something new, it tends to overwrite older memories, because it lacks a dedicated system like the dentate gyrus for encoding new experiences without disturbing existing ones.'
+    },
+    'Brain-limbic_system-hippocampus-subiculum': {
+      category: 'limbic_system', label: 'Subiculum',
+      desc: 'The subiculum is the main output gateway of the entire hippocampal formation. After the hippocampus and dentate gyrus process an incoming experience, the subiculum distributes the result outward — sending processed memory signals to the prefrontal cortex for decision-making, back to the entorhinal cortex for long-term storage, and to the hypothalamus for emotional and autonomic responses. Think of it as the hippocampus\'s publishing department: it decides where consolidated memories are sent next. The subiculum is also deeply involved in spatial context — helping the brain understand not just what happened, but where and in what situation. It forms part of the feedback loop that regulates cortisol (the stress hormone), linking memory directly to the body\'s stress response. Damage to the subiculum disrupts contextual memory retrieval, making it difficult to know which version of a memory is appropriate to a given situation.'
+    },
+    'Brain-limbic_system-amygdala': {
+      category: 'limbic_system', label: 'Amygdala',
+      desc: 'The amygdala — named for its almond shape — is the brain\'s alarm system. It continuously scans incoming sensory information for threats, and when danger is detected it can trigger the full "fight or flight" response in milliseconds — flooding the body with adrenaline before conscious awareness has even caught up. This is why you can leap backwards from a snake-shaped stick before realising it is not a snake. As the course explains, the amygdala also directly modulates memory strength: emotionally intense events are remembered far more vividly because the amygdala stamps them as important, signalling the hippocampus to consolidate them deeply. This is the biological basis of flashbulb memories and PTSD. Critically, the amygdala evaluates whether stimuli are rewarding or threatening — feeding into the same dopamine-reward circuit that inspired Reinforcement Learning. An LLM trained with RLHF has a faint analogue in its reward model, but nothing with the amygdala\'s speed, embodied urgency, or emotional memory-tagging.'
+    },
+    'Brain-limbic_system-hypothalamus': {
+      category: 'limbic_system', label: 'Hypothalamus',
+      desc: 'Despite being only about the size of a pea, the hypothalamus is one of the most powerful regulatory structures in the brain. It acts as the master controller of homeostasis — the body\'s drive to keep everything in balance — managing hunger, thirst, body temperature, sleep-wake cycles, sexual behaviour, and the autonomic nervous system. It achieves this by commanding the entire endocrine (hormonal) system, directing the pituitary gland via releasing hormones that cascade through the body. The hypothalamus is a vivid example of the brain\'s Mixture of Experts architecture: a highly specialised region that handles a specific domain — internal body state — while other regions handle entirely different tasks simultaneously, each activated only when relevant. Strikingly, there is no AI analogue to the hypothalamus: no current LLM monitors its own internal computational state and acts to maintain its own wellbeing. The question of whether AI systems should ever have such self-preservation drives is one of the deepest in AI safety.'
+    },
+    'Brain-limbic_system-entorhinal_cortex': {
+      category: 'limbic_system', label: 'Entorhinal Cortex',
+      desc: 'The entorhinal cortex is the primary two-way gateway between the hippocampus and the rest of the cerebral cortex, making it the key interface for both memory encoding and retrieval. New sensory and contextual information flows inward through it into the hippocampus, while retrieved memories flow back out through it toward conscious recall. Crucially, it contains grid cells — neurons that fire in precise hexagonal patterns as you navigate space, forming an internal GPS coordinate system. These work with the hippocampus\'s place cells to build your mental map of the world. The entorhinal cortex is one of the very first regions damaged in Alzheimer\'s disease, explaining why spatial disorientation and inability to form new memories are among the earliest symptoms. In AI terms, it resembles an attention-based routing system that decides what information gets written to, or read from, long-term storage — similar to the interface between a transformer\'s context window and an external RAG database.'
+    },
+
+    /* ── BASAL GANGLIA ──────────────────────────────────────── */
+    'Brain-basal_ganglia-substantia_nigra': {
+      category: 'basal_ganglia', label: 'Substantia Nigra',
+      desc: 'The substantia nigra (Latin: "black substance") earns its name from its dark neuromelanin pigment — a byproduct of dopamine production. It is the brain\'s most critical dopamine-producing region. Its pars compacta sends dopamine up to the striatum via the nigrostriatal pathway to coordinate smooth voluntary movement; its pars reticulata acts as an inhibitory output nucleus of the basal ganglia. As the course explains in the chapter on learning, dopamine here encodes reward-prediction errors: an unexpected reward triggers a dopamine surge — "do more of this" — while a missed expected reward causes a dopamine dip — "avoid this." This biological signal directly inspired Temporal Difference Learning in AI reinforcement learning, one of the mathematical foundations of modern RL. Parkinson\'s disease is caused specifically by the death of pars compacta neurons, reducing dopamine and producing the characteristic tremors, rigidity, and slowness of movement.'
+    },
+    'Brain-basal_ganglia-putamen': {
+      category: 'basal_ganglia', label: 'Putamen',
+      desc: 'The putamen is the largest nucleus of the basal ganglia and forms the striatum together with the caudate nucleus — the primary input hub of the entire basal ganglia circuit. It is richly connected with the motor cortex and receives a constant stream of dopamine from the substantia nigra. The putamen specialises in procedural learning: the slow, repetitive process by which conscious, effortful actions gradually become automatic habits. When you first learned to type, ride a bike, or play piano, your prefrontal cortex worked hard on every detail. As you practised, the putamen took over, running the motor program automatically. This is what the course calls procedural memory — stored in the basal ganglia and cerebellum, not the hippocampus — and it is why you can cycle without thinking. In Parkinson\'s disease, dopamine depletion from the substantia nigra to the putamen breaks this automation, forcing patients to consciously plan every step.'
+    },
+    'Brain-basal_ganglia-caudate_nucleus': {
+      category: 'basal_ganglia', label: 'Caudate Nucleus',
+      desc: 'The caudate nucleus is a long, curved structure (Latin: "tail-like") that arcs around the thalamus, forming part of the striatum alongside the putamen. While the putamen focuses on motor habits, the caudate is more connected to cognitive and decision-making functions via its dense links with the prefrontal cortex. It plays a central role in goal-directed behaviour — choosing actions based on expected outcomes rather than pure habit — as well as executive function and reward-based learning. The caudate is also active during trust decisions and learning the rules of complex social situations. In AI terms, it parallels the role of a policy network in reinforcement learning: evaluating which of many possible actions is likely to lead to the best long-term outcome given the current state of the world. The course draws a direct line from this dopamine-driven policy learning to modern RL algorithms that power game-playing AI and RLHF fine-tuning of language models.'
+    },
+    'Brain-basal_ganglia-nucleus_accumbens': {
+      category: 'basal_ganglia', label: 'Nucleus Accumbens',
+      desc: 'The nucleus accumbens is the centrepiece of the brain\'s reward circuit — one of the most intensively studied structures in all of neuroscience. It sits at the intersection of the limbic system and the motor system, translating motivation into action: making you actually do the thing your brain has decided is rewarding. It receives dense dopamine projections from the VTA in the midbrain, and its activity spikes with pleasure, anticipation, and craving. The course explains how dopamine here encodes reward-prediction errors — the difference between what you expected and what you got — which is exactly the signal that drives learning in the brain and in AI reinforcement learning. Addictive substances, from nicotine to cocaine, all work by flooding the nucleus accumbens with artificial dopamine, hijacking the learning signal and training the brain to prioritise the drug over everything else. This is biologically valid reinforcement learning gone catastrophically wrong.'
+    },
+    'Brain-basal_ganglia-globus_pallidus': {
+      category: 'basal_ganglia', label: 'Globus Pallidus',
+      desc: 'The globus pallidus (Latin: "pale globe") is the primary output nucleus of the basal ganglia, divided into internal (GPi) and external (GPe) segments. It works through powerful inhibitory (GABA) signals: in the resting state, it constantly suppresses the thalamus, preventing unwanted movements. When the striatum receives a dopamine-driven "go" signal, it inhibits the globus pallidus — releasing its grip on the thalamus — which then activates the motor cortex, allowing the movement to happen. This elegant double-inhibition circuit is how the brain selects one action while simultaneously suppressing all competing ones: a perfect biological implementation of the sparse activation principle described in the course\'s chapter on Mixture of Experts. The GPi becomes overactive in Parkinson\'s disease, crushing movement initiation. Deep Brain Stimulation (DBS) electrodes placed here can dramatically restore mobility by modulating this overactivity.'
+    },
+    'Brain-basal_ganglia-subthalamic_nucleus': {
+      category: 'basal_ganglia', label: 'Subthalamic Nucleus',
+      desc: 'The subthalamic nucleus (STN) is a small but powerful lens-shaped structure that functions as the main "brake" in the basal ganglia circuit. Unlike most basal ganglia structures, which are inhibitory, the STN sends excitatory signals to the globus pallidus — amplifying its suppressive output and making it harder to initiate movements. This makes it critical for impulse control: damage to the STN causes hemiballismus, where one side of the body makes wild, uncontrollable flinging movements, as the suppression of unintended actions fails completely. In Parkinson\'s disease the STN becomes pathologically overactive, contributing to the freezing and rigidity patients experience. High-frequency Deep Brain Stimulation of the STN is currently the most effective surgical treatment for Parkinson\'s — effectively jamming the STN\'s overactivity and restoring the balance between "go" and "no-go" signals in the circuit.'
+    },
+
+    /* ── CRANIAL NERVES ─────────────────────────────────────── */
+    'Brain-cranial_nerves-cranial_nerve_I_olfactory': {
+      category: 'cranial_nerves', label: 'CN I — Olfactory',
+      desc: 'The olfactory nerve is the shortest and most evolutionarily ancient of all cranial nerves, and the only one that bypasses the thalamus entirely. Smell signals travel directly from the nasal epithelium to the olfactory bulb and straight into the limbic system — the amygdala and entorhinal cortex — which is why smells trigger such immediate, powerful emotional and memory responses. This is a perfect example of the "grounding" problem the course discusses: when you smell a real lemon, this nerve simultaneously activates taste cortex, the amygdala, and memory circuits — a rich, embodied, multimodal experience. An LLM has only ever seen the word "lemon" near words like "sour" or "yellow" in text; it has never had a grounded sensory experience of a lemon. This is the fundamental gap between statistical pattern matching and genuine understanding. The olfactory nerve is also unique in that its receptor neurons can regenerate — one of very few places in the nervous system where this occurs naturally.'
+    },
+    'Brain-cranial_nerves-cranial_nerve_II_optic': {
+      category: 'cranial_nerves', label: 'CN II — Optic',
+      desc: 'Technically a tract of the central nervous system rather than a true peripheral nerve, the optic nerve carries visual data captured by the retina\'s 125 million photoreceptors toward the brain. The signal travels to the lateral geniculate nucleus (LGN) in the thalamus — which filters and preprocesses the data — and then to the primary visual cortex (V1) in the occipital lobe. As the course explains in the chapter on CNNs and vision, V1 neurons discovered by Hubel and Wiesel are edge detectors: each fires for a specific line orientation at a specific location in the visual field, exactly like the early convolutional filters in a CNN. The optic nerve is the starting point of the full hierarchical visual pipeline — from edges in V1, to textures in V2, to complex shapes in V4, to whole object recognition in the inferotemporal cortex — the same biological hierarchy that directly inspired Convolutional Neural Networks decades later.'
+    },
+    'Brain-cranial_nerves-cranial_nerve_III_oculomotor': {
+      category: 'cranial_nerves', label: 'CN III — Oculomotor',
+      desc: 'The oculomotor nerve controls the majority of eye movement, innervating four of the six extraocular muscles along with the muscle that lifts the eyelid and the parasympathetic fibres that constrict the pupil and focus the lens. It originates in the midbrain, right beside the dopamine-producing VTA — a reminder of how densely packed and interconnected the brain stem is. The oculomotor system is a beautiful example of the brain\'s Mixture of Experts architecture in action: the midbrain\'s superior colliculus acts as a router, rapidly directing gaze toward novel stimuli in the visual field before the cortex has finished processing what they are — exactly analogous to a fast, low-cost gating network that triggers the right expert before the full computation is complete. A classic sign of CN III damage is a drooping eyelid and an eye drifting "down and out" — a sudden presentation is a medical emergency, often indicating a brain aneurysm pressing on the nerve.'
+    },
+    'Brain-cranial_nerves-cranial_nerve_IV_trochlear': {
+      category: 'cranial_nerves', label: 'CN IV — Trochlear',
+      desc: 'The trochlear nerve is the smallest of all cranial nerves, containing only around 2,000 axons, yet it has the longest intracranial course — wrapping entirely around the midbrain before exiting uniquely from the dorsal (rear) surface, the only cranial nerve to do so. It controls a single muscle: the superior oblique, which rotates the eye downward and inward — the precise motion used when reading a book or walking down stairs. Despite controlling just one muscle, damage causes surprisingly disabling double vision because the eye can no longer look down when turned inward. Patients characteristically tilt their head to compensate — a visible and reliable clinical sign. Its exposed route around the midbrain makes it particularly vulnerable to closed head injuries where the brain rotates inside the skull, sheering the nerve at its exit point.'
+    },
+    'Brain-cranial_nerves-cranial_nerve_V_trigeminal': {
+      category: 'cranial_nerves', label: 'CN V — Trigeminal',
+      desc: 'The trigeminal is the largest cranial nerve and the main sensory nerve of the entire face, carrying touch, pain, temperature, and pressure from the face, sinuses, teeth, cornea, and meninges through three branches: ophthalmic (V1), maxillary (V2), and mandibular (V3). The mandibular branch also carries motor fibres to the chewing muscles. The trigeminal is the pathway for trigeminal neuralgia — one of the most severe pain syndromes in medicine, causing electric-shock-like bursts of facial pain triggered by something as light as a breeze or toothbrush. It also mediates the corneal blink reflex: if anything touches your eye, CN V signals race to the pons in milliseconds, instantly triggering CN VII to slam the eyelid shut — a beautifully preserved protective reflex that illustrates the brain\'s hardwired "fast path" for urgent responses, bypassing slow conscious deliberation entirely.'
+    },
+    'Brain-cranial_nerves-cranial_nerve_VI_abducens': {
+      category: 'cranial_nerves', label: 'CN VI — Abducens',
+      desc: 'The abducens nerve has a single job: moving the eye outward (abduction) by controlling the lateral rectus muscle. Despite this simplicity, it has the longest intracranial course of any motor cranial nerve, travelling from its nucleus deep in the pons all the way forward to the eye socket. This long exposed path makes it the cranial nerve most vulnerable to raised intracranial pressure — when the brain swells, the abducens is often the first nerve stretched, causing an inward squint as the lateral rectus weakens. Neurologists therefore use a new-onset sixth nerve palsy as a warning sign of dangerous brain swelling, even before other symptoms appear. The abducens nucleus in the pons is also the horizontal gaze centre — it co-ordinates with the oculomotor nerve (CN III) via internuclear connections to move both eyes together smoothly when looking sideways.'
+    },
+    'Brain-cranial_nerves-cranial_nerve_VII_facial': {
+      category: 'cranial_nerves', label: 'CN VII — Facial',
+      desc: 'The facial nerve is one of the most complex cranial nerves, carrying four distinct types of fibres: motor commands to all 43 muscles of facial expression; taste sensation from the front two-thirds of the tongue; parasympathetic signals to the tear and salivary glands; and general sensation from the ear canal. It originates in the pons and must travel through a narrow bony canal in the skull — which is exactly why Bell\'s palsy occurs: the nerve swells inside this canal, is compressed, and loses function, causing sudden one-sided facial paralysis. The facial muscles it controls are central to social communication — every smile, frown, and expression of surprise. The course\'s chapter on embodied cognition notes that facial expressions are not just outward signals; they feed back sensory information to the brain that actually shapes emotional experience itself — a bidirectional relationship no AI has yet replicated.'
+    },
+    'Brain-cranial_nerves-cranial_nerve_IX_glossopharyngeal': {
+      category: 'cranial_nerves', label: 'CN IX — Glossopharyngeal',
+      desc: 'The glossopharyngeal nerve carries taste and general sensation from the back third of the tongue and throat, parasympathetic signals to the parotid salivary gland, and — critically — real-time blood-chemistry monitoring via the carotid body chemoreceptors. These tiny sensors in the neck continuously sample the blood for oxygen and carbon dioxide levels, sending urgent signals to the medulla if oxygen drops dangerously. This is the brain\'s live physiological monitoring system: a constant data feed that keeps breathing and heart rate calibrated to the body\'s actual metabolic needs. It is a vivid contrast to any current AI system, which has no equivalent mechanism for monitoring its own computational substrate. CN IX also mediates the gag reflex in coordination with CN X, and damage to it causes loss of taste from the back of the tongue and difficulty swallowing — a significant aspiration risk.'
+    },
+    'Brain-cranial_nerves-cranial_nerve_X_vagus': {
+      category: 'cranial_nerves', label: 'CN X — Vagus',
+      desc: 'The vagus nerve (Latin: "wandering") is the longest and most far-reaching cranial nerve, descending from the brain stem through the neck, chest, and deep into the abdomen — innervating the heart, lungs, oesophagus, stomach, and intestines. It is the dominant nerve of the parasympathetic "rest and digest" system, slowing the heart, stimulating digestion, reducing inflammation, and forming the main highway of the gut-brain axis. The vagus embodies the concept of the brain\'s "autopilot" at its fullest: it orchestrates the rhythmic contractions of your intestines, adjusts heart rate beat by beat, and modulates immune responses — all completely outside consciousness, running continuously from birth to death. It is now used therapeutically: vagus nerve stimulators implanted in the neck treat drug-resistant epilepsy and depression by sending electrical pulses directly toward the brain. Like the best AI infrastructure, it works best when you forget it is there.'
+    },
+    'Brain-cranial_nerves-cranial_nerve_XI_accessory': {
+      category: 'cranial_nerves', label: 'CN XI — Accessory',
+      desc: 'The accessory nerve is anatomically unusual, with two distinct roots: a cranial root that joins the vagus nerve to supply the larynx and pharynx, and a spinal root that emerges from the upper spinal cord (C1–C5), travels upward into the skull, and then exits again — a rare nerve that both enters and exits the skull. The spinal root then innervates two large superficial muscles: the sternocleidomastoid, which tilts the head ipsilaterally and rotates it contralaterally; and the trapezius, which elevates and retracts the shoulder blade. This nerve is easily damaged during neck lymph node biopsies or surgery in the posterior triangle of the neck, causing a characteristic drooping shoulder and inability to shrug — often permanent. Its dual origin is a fascinating reminder that the brain stem evolved as a series of segmental spinal cord-like structures, and still carries the anatomical echoes of that ancient architecture.'
+    },
+
+    /* ── ADDITIONAL CRANIAL NERVES ──────────────────────────── */
+    'Brain-cranial_nerves-cranial_nerve_VIII_vestibulocochlear': {
+      category: 'cranial_nerves', label: 'CN VIII — Vestibulocochlear',
+      desc: 'The vestibulocochlear nerve carries two distinct types of sensory data: the cochlear branch transmits hearing — converting mechanical vibrations in the inner ear into neural signals — while the vestibular branch carries balance and spatial orientation data from the semicircular canals and otolith organs. As the course explains in the chapter on CNNs and vision, the cochlear branch feeds into the auditory cortex in the temporal lobe, where sounds are broken down hierarchically — simple frequencies first, then patterns, then speech and music — mirroring exactly how the visual cortex processes edges before shapes before whole objects. The vestibular branch coordinates with the oculomotor nerve via the vestibulo-ocular reflex, keeping your vision perfectly stable even as your head moves. Damage causes vertigo, hearing loss, or both. This nerve is particularly vulnerable to acoustic neuromas — benign tumours that grow on the nerve sheath and progressively compress it inside the skull.'
+    },
+    'Brain-cranial_nerves-cranial_nerve_XII_hypoglossal': {
+      category: 'cranial_nerves', label: 'CN XII — Hypoglossal',
+      desc: 'The hypoglossal nerve ("under the tongue") controls all the intrinsic and most extrinsic muscles of the tongue — 17 muscles in total — making it essential for speech, chewing, and swallowing. It originates in the medulla oblongata and exits the skull through the hypoglossal canal. Damage causes the tongue to deviate toward the weak side when protruded, because the working muscles on the healthy side push it over unopposed. This nerve governs precisely the kind of embodied physical dexterity that the course\'s chapter on Moravec\'s Paradox highlights as extraordinarily difficult for AI. The tongue\'s speed, sensitivity, and precision — producing the rapid, intricate movements of fluent speech — has no robotic equivalent. Text-to-speech systems approximate speech acoustics, but the underlying physical act is so complex that even the most advanced humanoid robots cannot match the tongue\'s natural performance.'
+    },
+
+    /* ── CEREBRAL CORTEX ────────────────────────────────────── */
+    'Brain-cerebral_hemisphere-left': {
+      category: 'cerebral_cortex', label: 'Left Hemisphere',
+      desc: 'The left cerebral hemisphere is dominant for language in about 95% of right-handed people. It contains four lobes, each described by the course: the frontal lobe — housing prefrontal cortex (planning, abstract reasoning, self-control), Broca\'s area (speech production), and the motor cortex (voluntary movement). The parietal lobe — handling somatosensory processing, the body\'s "homunculus" map (where hands and lips take disproportionate space), and mathematical reasoning. The temporal lobe — processing hearing, housing Wernicke\'s area (language comprehension), the hippocampus (memory), and the fusiform face area. And the occipital lobe — entirely dedicated to vision, containing V1 through V4, the hierarchical visual processing pipeline that directly inspired Convolutional Neural Networks as the course explains. Prefrontal cortex, the most distinctively human part of the brain, does not fully mature until around age 25 — which is why adolescents are more impulsive, as the course notes in the case study of Phineas Gage.'
+    },
+    'Brain-cerebral_hemisphere-right': {
+      category: 'cerebral_cortex', label: 'Right Hemisphere',
+      desc: 'The right cerebral hemisphere mirrors the left anatomically but specialises in fundamentally different functions: spatial reasoning, holistic pattern recognition, musical processing, face recognition (prosopagnosia results from damage to the right fusiform gyrus), and crucially — the emotional and contextual interpretation of language. The right hemisphere understands sarcasm, metaphor, tone of voice, and idiom. "It\'s raining cats and dogs" requires the right hemisphere\'s grasp of cultural context and figurative meaning; a pure left-hemisphere reading would be bewilderingly literal. This is precisely what the course\'s chapter on Moravec\'s Paradox identifies as one of AI\'s most persistent weak points: the implicit, embodied, culturally grounded knowledge that humans absorb automatically but LLMs struggle to reliably replicate. The right hemisphere also governs the left half of the body, processes the left visual field, and contributes to the "big picture" coherence that prevents a mind from generating perfectly grammatical but contextually nonsensical output — the Wernicke\'s afasi problem the course discusses.'
+    },
+    'Brain-primary_auditory_cortex': {
+      category: 'cerebral_cortex', label: 'Primary Auditory Cortex',
+      desc: 'The primary auditory cortex (A1) sits in the superior temporal gyrus, just above the ear, and is the brain\'s first cortical station for sound processing. It receives input via the thalamus from the vestibulocochlear nerve and is tonotopically organised: neurons are laid out spatially by the frequency they prefer, low to high — a literal frequency map of the auditory world. Like V1 in the visual system, A1 is the first rung of a hierarchical processing ladder: simple tones in A1, then temporal patterns in secondary auditory areas, then words and melodies in higher regions. This hierarchy is the auditory equivalent of the CNN structure the course discusses in depth. Wernicke\'s area for language comprehension lies immediately adjacent to A1 in the left hemisphere — which is why hearing and language understanding are so tightly coupled. Damage to A1 alone rarely causes total deafness, because auditory processing is distributed, but it severely impairs the ability to distinguish speech sounds and melodies.'
+    },
+
+    /* ── KEY SUBCORTICAL STRUCTURES ─────────────────────────── */
+    'Brain-thalamus': {
+      category: 'structures', label: 'Thalamus',
+      desc: 'The thalamus is the brain\'s central relay hub and gating network, routing almost all sensory information — vision, hearing, touch, taste, pain — to the appropriate cortical regions. As the course explains directly in the Mixture of Experts chapter, the thalamus is the brain\'s biological router: visual data to the occipital lobe, auditory data to the temporal lobe, touch to the parietal lobe. Smell is the single exception, bypassing the thalamus entirely. The thalamus does far more than simply forward signals: it actively filters and prioritises them, amplifying relevant inputs during focused attention and suppressing distractors. It is also the gate of consciousness itself — during sleep, thalamic nuclei shift into an oscillatory mode that disconnects the cortex from sensory input and enables memory consolidation. In AI terms, the thalamus is a near-perfect biological implementation of the gating network in Mixture of Experts: deciding which specialist regions get which data, and when.'
+    },
+    'Brain-cerebellum': {
+      category: 'structures', label: 'Cerebellum',
+      desc: 'The cerebellum ("little brain") contains more neurons than the entire rest of the brain combined — roughly 69 billion out of the total 86 billion — despite being only about 10% of the brain\'s volume. It is the brain\'s master of precision movement, continuously comparing the motor cortex\'s intended commands with actual sensory feedback and issuing real-time corrections. This makes skilled movement smooth and automatic. Critically, the cerebellum builds and maintains an internal predictive model of the body\'s physics — anticipating the consequences of movements before they happen. This is strikingly similar to the "world model" concept the course discusses: the idea that AGI may require internal simulation of the world, not just pattern matching on past data. Yann LeCun argues the lack of world models is why current LLMs plateau. The cerebellum also participates in cognitive and linguistic processing, contradicting the long-held view that it was purely a motor structure — another example of the brain defying our attempts to map simple categories onto it.'
+    },
+    'Brain-corpus_callosum': {
+      category: 'structures', label: 'Corpus Callosum',
+      desc: 'The corpus callosum is the brain\'s largest white matter tract — approximately 200 million axons forming the main communication bridge between the left and right cerebral hemispheres. Every exchange between the language-dominant left hemisphere and the spatial, holistic right hemisphere travels through this structure. When it is surgically severed (a rare treatment for severe epilepsy), the result is two semi-independent minds: the "split-brain" patients studied by Roger Sperry, who won the Nobel Prize for demonstrating this. Split-brain patients cannot name objects shown only to their right hemisphere, because the name requires the left hemisphere — and the bridge is cut. In AI terms, the corpus callosum is a powerful analogy for the challenge of integrating specialist modules: the course\'s Mixture of Experts architecture achieves specialist processing, but coherently combining expert outputs — what the corpus callosum does effortlessly — remains an active area of AI research. It is the biological solution to the integration problem that MoE architectures are still working to solve.'
+    },
+    'Brain-pituitary_gland': {
+      category: 'structures', label: 'Pituitary Gland',
+      desc: 'The pituitary gland is a pea-sized structure hanging beneath the hypothalamus on a thin stalk, yet it is the master gland of the entire endocrine system. Working in direct partnership with the hypothalamus, it releases hormones that govern the thyroid, adrenal glands, reproductive organs, growth throughout the body, water balance, and more. The pituitary has two lobes: the anterior lobe produces its own hormones (growth hormone, TSH, ACTH, LH, FSH, prolactin) regulated by the hypothalamus\'s releasing factors; the posterior lobe stores and releases hormones (oxytocin, ADH) manufactured in the hypothalamus itself. This axis translates psychological state — stress, bonding, hunger, fear — into coordinated physical responses throughout the entire body. There is no equivalent in any AI system. No LLM has a hormonal system that synchronises its internal computational state with a physical body, adjusting energy allocation, mood, and behaviour based on physiological needs in real time. This gap is at the heart of what embodied cognition means.'
+    },
+    'Brain-ventricles': {
+      category: 'structures', label: 'Ventricles',
+      desc: 'The ventricles are four interconnected fluid-filled cavities deep inside the brain, producing and circulating cerebrospinal fluid (CSF) — the clear liquid that cushions the brain, removes metabolic waste, and delivers signalling molecules. The choroid plexus lining the ventricles produces around 500ml of fresh CSF daily, which circulates continuously and is reabsorbed into the bloodstream. The glymphatic system, only discovered in 2013, uses surges of CSF flow during deep sleep to flush toxic proteins — including amyloid-beta, the protein that accumulates in Alzheimer\'s disease — from the brain. During sleep, brain cells actually shrink by up to 60%, dramatically increasing the flow of CSF through the spaces between them. This is the brain\'s literal maintenance mode, and it connects directly to the course\'s discussion of whether AI systems might benefit from a "rest period" analogous to sleep — not just for memory consolidation as the hippocampus performs, but for physical cleanup of the computational substrate itself.'
+    },
+    'Brain-olfactory_bulb': {
+      category: 'structures', label: 'Olfactory Bulb',
+      desc: 'The olfactory bulb is the brain\'s first processing station for smell, sitting directly above the nasal cavity and receiving fibres from the olfactory nerve (CN I). Uniquely, it bypasses the thalamus and projects directly into the limbic system — the amygdala, hippocampus, and entorhinal cortex. This is why a smell can trigger an immediate, overwhelming emotional memory before conscious thought has engaged: the signal reaches the amygdala and hippocampus in milliseconds, completely bypassing the cortex\'s slower deliberative processing. The olfactory bulb also undergoes adult neurogenesis, with new neurons continuously migrating from the subventricular zone. This direct sensory-to-limbic pathway is the most powerful illustration of the "grounding" problem the course discusses: genuine understanding, as the course argues, is anchored in embodied sensory experience. When you smell coffee, you don\'t just recognise the word — you activate warmth, morning, caffeine, specific memories. An LLM has none of this. The olfactory bulb is where real grounding begins.'
+    }
+
+  };
+
+  /* ================================================================
+     VIRTUAL PARTS — sub-regions of the cerebral hemispheres.
+     These have no 3D mesh; they appear as clickable text chips
+     in the drill-down panel when a hemisphere is selected.
+  ================================================================ */
+  const VIRTUAL_PARTS = {
+
+    /* ── FRONTAL LOBE ───────────────────────────────────────── */
+    'vp-frontal-lobe': {
+      lobe: 'Frontal Lobe', lobeColor: '#f472b6',
+      label: 'Frontal Lobe',
+      desc: 'The frontal lobe is the brain\'s executive headquarters — the course calls it "the CEO." Occupying the front third of the cerebral cortex, it handles the highest levels of cognition: planning, decision-making, forward thinking, impulse control, and social judgment. At the very front sits prefrontal cortex; at the rear of the frontal lobe runs the motor cortex. The course describes the frontal lobe as the most distinctively human part of the brain — it is proportionally far larger in humans than in any other species. Its left side houses Broca\'s area for speech production. Crucially, the frontal lobe does not fully mature until approximately age 25 — the biological explanation for why adolescents make more impulsive decisions. The famous case of Phineas Gage (1848), who survived a railroad spike through his prefrontal cortex but lost his personality and self-control entirely, proved for the first time that specific brain regions are the physical substrate of personality itself.'
+    },
+    'vp-prefrontal-cortex': {
+      lobe: 'Frontal Lobe', lobeColor: '#f472b6',
+      label: 'Prefrontal Cortex',
+      desc: 'The prefrontal cortex is the most distinctively human part of the brain — the course\'s words, not an exaggeration. Sitting at the very front of the frontal lobe, it handles abstract reasoning, long-range planning, impulse control, social judgment, working memory management, and self-reflection. It is the seat of what philosophers call executive function: the ability to override instinct, weigh consequences, and act according to long-term goals rather than immediate impulse. Remarkably, it does not fully mature until around age 25, explaining adolescent risk-taking. Phineas Gage\'s 1848 accident — a railroad spike through his prefrontal cortex — turned a responsible, well-liked man into someone impulsive and unreliable, demonstrating that personality has a physical address in the brain. In AI, there is no prefrontal cortex equivalent: no LLM has persistent goals, self-regulation, or the ability to inhibit its own outputs based on long-term consequences. The prefrontal cortex is arguably the largest single gap between human and artificial intelligence.'
+    },
+    'vp-motor-cortex': {
+      lobe: 'Frontal Lobe', lobeColor: '#f472b6',
+      label: 'Motor Cortex',
+      desc: 'The primary motor cortex runs along the posterior (rear) edge of the frontal lobe, just in front of the central sulcus, and generates all voluntary movement commands. It contains a topographic "motor homunculus" — a distorted body map where hands, fingers, and the face occupy enormous areas relative to their physical size, reflecting the precision and number of neurons dedicated to their control. Each hemisphere\'s motor cortex controls the opposite side of the body. As the course explains, motor learning begins in the motor cortex and prefrontal cortex: initially effortful and conscious. With practice, the putamen and cerebellum take over automation — which is why skilled actions like typing or playing piano eventually feel effortless. This progression from conscious cortical effort to automatic subcortical execution is the brain\'s version of compilation: turning an interpreted program into optimised machine code.'
+    },
+    'vp-brocas-area': {
+      lobe: 'Frontal Lobe', lobeColor: '#f472b6',
+      label: "Broca's Area (Left)",
+      desc: "Broca's area sits in the inferior (lower) frontal gyrus of the left hemisphere and is the brain's speech production centre. As the course explains in its dedicated language chapter, it was discovered by French physician Paul Broca in 1861 after studying a patient nicknamed 'Tan' — the only word he could produce despite understanding everything said to him. Broca's area converts internal thoughts and intentions into grammatically structured spoken language, plans the precise muscle movements for articulation, and processes syntax and word order. Damage causes Broca's aphasia: halting, telegraphic speech with grammar stripped away but content words intact — 'I... want... coffee... please.' The course draws a direct parallel to an LLM's output layers: just as Broca's area converts internal neural representations into spoken tokens sequentially, a transformer's final layers convert its internal state into output tokens one by one. Both are production systems; neither 'knows' what it is saying in any experiential sense."
+    },
+    'vp-premotor-cortex': {
+      lobe: 'Frontal Lobe', lobeColor: '#f472b6',
+      label: 'Premotor Cortex',
+      desc: 'The premotor cortex lies just anterior to the primary motor cortex and functions as the planning and preparation stage for complex movements. While the primary motor cortex executes final movement commands, the premotor cortex selects, sequences, and prepares movement programs before they are launched. It is also the site of mirror neurons — neurons that fire both when you perform an action and when you observe someone else performing it. First discovered in macaque monkeys and later identified in the human premotor cortex, mirror neurons are thought to underlie observational learning, empathy, and imitation — capabilities that allow humans to acquire skills by watching others. This is far more efficient than the supervised learning used to train AI: humans can learn a complex motor skill from a single demonstration, while a neural network typically requires thousands of labelled examples. Mirror neurons remain one of the most intriguing potential bridges between neuroscience and AI.'
+    },
+    'vp-orbitofrontal-cortex': {
+      lobe: 'Frontal Lobe', lobeColor: '#f472b6',
+      label: 'Orbitofrontal Cortex',
+      desc: 'The orbitofrontal cortex (OFC) sits at the base of the frontal lobe, above the eye sockets, at the intersection of sensory processing and decision-making. It receives input from all sensory systems as well as from the amygdala and dopamine reward pathways, integrating this information to assign subjective value to outcomes — essentially calculating "how good is this, really?" in context. The OFC continuously updates value judgments based on experience and changing circumstances, making it essential for flexible decision-making. Patients with OFC damage can describe the logical consequences of their choices perfectly but make catastrophically bad decisions in real life — demonstrating that emotion-based value assignment is not a distraction from rational thinking but a prerequisite for it. This insight has profound implications for AI: a system that can reason without grounded reward valuation may be fundamentally limited in the quality of its decisions.'
+    },
+
+    /* ── PARIETAL LOBE ──────────────────────────────────────── */
+    'vp-parietal-lobe': {
+      lobe: 'Parietal Lobe', lobeColor: '#34d399',
+      label: 'Parietal Lobe',
+      desc: 'The parietal lobe is the brain\'s "navigator" — the course\'s term — sitting in the upper-rear portion of the cortex. It integrates sensory information across modalities to build a continuously updated model of the body in space and the environment around it. The anterior parietal lobe contains the somatosensory cortex and its famous homunculus map; the posterior parietal lobe handles spatial reasoning, mathematical thinking, and cross-modal association. The right parietal lobe is especially critical for spatial attention: damage here causes hemispatial neglect — patients ignore the entire left half of their world, including the left side of their own body, despite having intact vision and motor control. The parietal lobe is also key to Moravec\'s Paradox as discussed in the course: the spatial and sensorimotor integration it performs is exactly the type of embodied, physical-world reasoning that AI finds so difficult — navigation, manipulation, understanding the body in space — despite it feeling trivially easy to us.'
+    },
+    'vp-somatosensory-cortex': {
+      lobe: 'Parietal Lobe', lobeColor: '#34d399',
+      label: 'Somatosensory Cortex',
+      desc: 'The primary somatosensory cortex runs along the front edge of the parietal lobe, forming a continuous strip across the top of the brain. It processes all tactile information: touch, pressure, temperature, pain, and proprioception (the sense of where your limbs are in space). It is organised as the famous "homunculus" — a grotesquely distorted body map in which the hands and lips occupy vastly more cortical space than the torso or legs. This distortion directly reflects sensitivity: fingertips can distinguish two points 2mm apart; the back cannot distinguish two points less than 40mm apart. The course uses the homunculus as a vivid example of non-uniform resource allocation in biological neural networks — similar to how a CNN trained on natural images allocates more filters to textures and edges than to uniform regions, because that\'s where the information is. The homunculus is the brain\'s CNN pooling structure, made of neurons and cortex.'
+    },
+    'vp-angular-gyrus': {
+      lobe: 'Parietal Lobe', lobeColor: '#34d399',
+      label: 'Angular Gyrus',
+      desc: 'The angular gyrus sits at the junction of the parietal, temporal, and occipital lobes — a literal anatomical crossroads — and its location reflects its function: integrating information across visual, auditory, and language systems. It is essential for reading (linking visual letter forms to sounds and meanings), arithmetic (linking numerical symbols to quantities), tool use, metaphor comprehension, and semantic processing of abstract concepts. The angular gyrus is one of the brain regions that expanded most dramatically during human evolution compared to other primates, suggesting it may be specifically responsible for uniquely human cognitive abilities. Damage causes angular gyrus syndrome: inability to read (alexia), write (agraphia), or do arithmetic (acalculia) despite intact vision and motor function. It is the neural hub for symbolic thought — and a region that has no clear AI equivalent, since LLMs process symbols statistically without the cross-modal grounding the angular gyrus provides.'
+    },
+
+    /* ── TEMPORAL LOBE ──────────────────────────────────────── */
+    'vp-temporal-lobe': {
+      lobe: 'Temporal Lobe', lobeColor: '#fb923c',
+      label: 'Temporal Lobe',
+      desc: 'The temporal lobe is the brain\'s interpreter — the course\'s term — sitting on the sides of the skull above the ears. It is one of the most multifunctional lobes: the superior temporal gyrus processes hearing and houses Wernicke\'s area for language comprehension; the inferior temporal cortex performs advanced visual processing including face recognition (fusiform face area) and object identification, forming the endpoint of the ventral "what" visual stream; the medial temporal lobe contains the hippocampus and entorhinal cortex, essential for forming new long-term memories; and the temporal poles integrate emotional, social, and contextual information. The temporal lobe is consistently one of the first regions affected in Alzheimer\'s disease — explaining why memory loss and word-finding difficulties are early symptoms. It is also the lobe where Wernicke\'s aphasia originates, and as the course discusses, the parallels between Wernicke\'s aphasia and certain LLM failure modes are striking.'
+    },
+    'vp-wernickes-area': {
+      lobe: 'Temporal Lobe', lobeColor: '#fb923c',
+      label: "Wernicke's Area (Left)",
+      desc: "Wernicke's area occupies the posterior superior temporal gyrus of the left hemisphere, immediately adjacent to the primary auditory cortex. As the course explains in its language chapter, it is the brain's language comprehension centre, discovered by Carl Wernicke in 1874. It maps spoken and written words to their meanings, selects appropriate words during speech production, and extracts semantic content from sentences. Wernicke's aphasia — damage to this area — produces fluent, grammatically correct but semantically incoherent speech: 'word salad.' The person is typically unaware that their output is nonsensical. The course draws an explicit parallel: Wernicke's aphasia resembles LLM hallucination — grammatically perfect, confidently stated text that is factually wrong or contextually incoherent. But the course is careful to note the crucial difference: Wernicke's patients lost a comprehension they once had. LLMs never had genuine comprehension to begin with. The question of whether statistical pattern-matching can constitute understanding remains open."
+    },
+    'vp-fusiform-face-area': {
+      lobe: 'Temporal Lobe', lobeColor: '#fb923c',
+      label: 'Fusiform Face Area',
+      desc: "The fusiform face area (FFA) sits in the fusiform gyrus of the inferior temporal cortex — primarily in the right hemisphere — and is dedicated almost exclusively to recognising faces. It is one of the brain's clearest examples of the Mixture of Experts principle the course describes: an entire specialised cortical region for one evolutionarily critical task. The FFA activates intensely for faces and barely at all for other objects. Damage causes prosopagnosia — inability to recognise faces, even of close family members or one's own reflection in a mirror. Fascinatingly, FFA-like activation appears in expert-level discriminators of any category: birdwatchers show FFA activation for birds; car experts for cars — suggesting the \"face area\" is really an \"expert object discrimination area\" that faces happen to dominate in most people. In AI terms, this is analogous to a specialised convolutional pathway that develops through training on a specific domain — exactly the kind of expert specialisation Mixture of Experts architectures formalise."
+    },
+    'vp-superior-temporal-gyrus': {
+      lobe: 'Temporal Lobe', lobeColor: '#fb923c',
+      label: 'Superior Temporal Gyrus',
+      desc: "The superior temporal gyrus (STG) runs along the upper surface of the temporal lobe and serves as one of the brain's primary hubs for social and communicative processing. It contains the primary auditory cortex (processing all sound), Wernicke's area (language comprehension, in the left hemisphere), and regions specialised for processing biological motion — watching a person walk, gesture, or move. The STG is also involved in perceiving the direction of someone's gaze and inferring their mental state from facial expressions — key components of social cognition and Theory of Mind: the ability to model what another person knows, believes, and intends. Theory of Mind is one of the most hotly debated capacities in AI: do LLMs have it? Some experiments suggest they pass basic Theory of Mind tests, while others reveal systematic failures. The STG's role in integrating auditory, linguistic, and social signals into a unified model of another person's mind is precisely the kind of multi-modal integration that remains challenging for AI."
+    },
+
+    /* ── OCCIPITAL LOBE ─────────────────────────────────────── */
+    'vp-occipital-lobe': {
+      lobe: 'Occipital Lobe', lobeColor: '#818cf8',
+      label: 'Occipital Lobe',
+      desc: "The occipital lobe is the smallest of the four cortical lobes but the most specialised — it is almost entirely dedicated to visual processing. Sitting at the very back of the skull, it contains V1 (primary visual cortex), V2, V4, V5/MT (motion), and the origins of both visual processing streams described in the course. It receives visual signals via the optic radiation from the thalamus's lateral geniculate nucleus. The occipital lobe then distributes processed visual information forward: the ventral stream travels to the temporal lobe for object identification ('what is this?'), while the dorsal stream travels to the parietal lobe for spatial processing ('where is it and how do I reach it?'). The entire CNN architecture — the most successful approach to computer vision ever devised — is modelled on the occipital lobe's hierarchical organisation. As the course explains, Yann LeCun explicitly drew from Hubel and Wiesel's occipital lobe findings when designing the first CNNs in the 1980s."
+    },
+    'vp-v1': {
+      lobe: 'Occipital Lobe', lobeColor: '#818cf8',
+      label: 'Primary Visual Cortex (V1)',
+      desc: "V1 is the brain's first cortical stage of vision, sitting at the very tip of the occipital lobe. As the course explains in detail in the CNN chapter, V1 neurons are edge detectors: each responds to a specific line orientation at a specific location in the visual field. Hubel and Wiesel demonstrated this in Nobel Prize-winning experiments on cats — showing that some V1 neurons fire for vertical lines, others for horizontal, others for 45° orientations, but not for the opposite orientation. Every neuron has a small 'receptive field' — the patch of visual space it monitors. This is strikingly identical to a CNN's first convolutional layer, where small filters detect oriented edges at each spatial position. V1 is also retinotopically organised: adjacent points in the visual field map to adjacent neurons in V1, creating a continuous spatial map. Damage to a specific region of V1 creates a corresponding blind spot (scotoma) in the visual field — proof of this precise spatial mapping."
+    },
+    'vp-v2-v4': {
+      lobe: 'Occipital Lobe', lobeColor: '#818cf8',
+      label: 'V2 / V4 — Visual Association',
+      desc: "V2 and V4 are the second and fourth visual areas, forming the middle stages of the occipital lobe's processing hierarchy. V2 neurons have larger receptive fields than V1 neurons and respond to more complex features: contours made from multiple edges, corners, and boundary segments. This corresponds to a CNN's intermediate convolutional layers that combine simple edge features into textures and patterns. V4 goes further, processing colour perception, texture, and complex geometric shapes — neurons here respond to specific combinations of shapes and colours that V1 and V2 cannot distinguish. V4 lesions cause cerebral achromatopsia — the world appears in shades of grey — despite normal retinal colour processing, proving that colour is constructed by the cortex, not merely transmitted from the eye. V4 maps directly to a CNN's deeper layers detecting complex object parts. Beyond V4, the visual hierarchy continues into the temporal lobe's inferotemporal cortex for full object recognition — completing the pipeline that inspired CNN architecture from retina to recognition."
+    },
+
+    /* ── NEW CORTICAL REGIONS ───────────────────────────────── */
+    'vp-inferior-frontal-gyrus': {
+      lobe: 'Frontal Lobe', lobeColor: '#f472b6',
+      label: 'Inferior Frontal Gyrus',
+      desc: 'The inferior frontal gyrus (IFG) is the lowest portion of the frontal lobe, running along the lateral surface just above the Sylvian fissure. It is divided into three parts — pars orbitalis (most anterior), pars triangularis, and pars opercularis (most posterior) — and is one of the most functionally dense regions in the human brain. On the left hemisphere, pars triangularis and pars opercularis together form Broca\'s area (Brodmann areas 44 and 45), the critical region for speech production and syntactic processing. Damage produces Broca\'s aphasia — halting, telegraphic speech with intact comprehension. As the course discusses in its language chapter, Broca\'s area is the closest anatomical parallel to an LLM\'s output generation stage: both convert internal representations into sequential tokens of language. The right IFG contributes to pragmatic language processing — understanding metaphor, irony, and sarcasm — precisely the kind of culturally grounded language understanding that LLMs handle inconsistently. The IFG also contributes to inhibitory control, decision-making, and working memory, making it one of the most evolutionarily recent cortical expansions in the human lineage.'
+    },
+
+    'vp-inferior-parietal-lobule': {
+      lobe: 'Parietal Lobe', lobeColor: '#34d399',
+      label: 'Inferior Parietal Lobule',
+      desc: 'The inferior parietal lobule (IPL) sits at the junction of the parietal, temporal, and occipital lobes and contains two major gyri: the supramarginal gyrus (surrounding the end of the Sylvian fissure) and the angular gyrus (surrounding the end of the superior temporal sulcus). This crossroads location reflects its function — the IPL integrates information from visual, auditory, somatosensory, and language systems simultaneously. The angular gyrus in particular is essential for reading (linking visual letter shapes to sounds), arithmetic, and metaphor comprehension. The supramarginal gyrus contributes to phonological working memory — holding sound sequences in mind during speech perception. The IPL is also a core node of the default mode network and the temporoparietal junction (TPJ), a region critical for Theory of Mind: attributing mental states to others. The IPL expanded dramatically during human evolution and is larger in humans than in any other primate, likely reflecting our unique capacities for language, mathematics, and social cognition — three domains where AI models show complex, uneven performance. Damage to the left IPL causes Gerstmann syndrome: alexia, agraphia, acalculia, and finger agnosia.'
+    },
+
+    'vp-superior-parietal-lobule': {
+      lobe: 'Parietal Lobe', lobeColor: '#34d399',
+      label: 'Superior Parietal Lobule',
+      desc: 'The superior parietal lobule (SPL) occupies the upper portion of the parietal lobe, extending from the postcentral gyrus posteriorly to the parieto-occipital sulcus. It is the primary hub of the dorsal visual stream — the "where and how" pathway described in the course\'s chapter on CNNs and vision — processing the spatial location, motion, and physical properties of objects rather than their identity. The SPL receives somatosensory input from the postcentral gyrus and visual input from V1/V2 via area MT/V5, integrating touch, proprioception, and vision into a continuously updated three-dimensional model of the body in space. This model underpins the ability to reach accurately for objects, guide skilled hand movements, and navigate through environments — exactly the type of embodied sensorimotor intelligence that Moravec\'s Paradox identifies as trivially easy for humans but extraordinarily difficult for robots. The SPL also drives spatial attention: damage to the right SPL causes hemispatial neglect, where patients completely ignore the left side of space. The SPL is a core component of the dorsal attention network that competes with the default mode network described in the memory chapter.'
+    },
+
+    'vp-precuneus': {
+      lobe: 'Parietal Lobe', lobeColor: '#34d399',
+      label: 'Precuneus',
+      desc: 'The precuneus is the medial face of the superior parietal lobule — hidden inside the longitudinal fissure between the two hemispheres, visible only when the brain is split along the midline. Despite its hidden location and long neglect in neuroscience, it has turned out to be one of the most metabolically active regions in the entire cortex: it consumes roughly 35% more glucose at rest than any other cortical area. This extreme metabolic rate reflects its role as a central hub of the default mode network — the system active when you are not focused on the outside world: daydreaming, mentally reliving the past, imagining the future, or thinking about yourself. The precuneus is specifically involved in episodic memory retrieval (mentally re-experiencing past events), visuospatial imagery, and the first-person perspective that underlies self-awareness. It deactivates sharply during focused external tasks and shuts down under general anaesthesia, during dreamless sleep, and in vegetative states — suggesting it plays a fundamental role in the maintenance of conscious experience. It is consistently one of the first regions affected by early Alzheimer\'s disease. The precuneus has no clear analogue in AI: there is no mechanism in any LLM that "idles" generating a self-model, nor any system that maintains a continuous autobiographical narrative during rest.'
+    },
+
+    'vp-cingulate-cortex': {
+      lobe: 'Frontal Lobe', lobeColor: '#f472b6',
+      label: 'Cingulate Cortex',
+      desc: 'The cingulate cortex is a curved band of cortex that arches over the corpus callosum on the medial surface of each hemisphere, forming the innermost ring of the cerebral cortex. It is functionally divided into anterior (ACC) and posterior (PCC) sections with strikingly different roles. The anterior cingulate cortex is the brain\'s conflict monitor: it fires when your intended action and your automatic response clash — when you need to stop a habitual behaviour, detect an error, or allocate extra attention to a difficult task. It also processes physical and social pain with identical circuitry; being excluded from a social group activates the ACC in exactly the same way as a physical injury. The posterior cingulate cortex, together with the precuneus, forms the core of the default mode network and is involved in internally directed thought, autobiographical memory, and the sense of a continuous self over time. Together the ACC and PCC sit at the intersection of cognition, emotion, and self-regulation — with no precise AI equivalent. The ACC\'s error-monitoring function has inspired some AI research into "meta-cognitive" monitoring layers, but the full integration of conflict detection, pain, social processing, and attention control in a single structure remains uniquely biological. Damage to the ACC produces akinetic mutism — the patient appears awake but ceases all spontaneous movement and speech.'
+    }
+  };
+
+  /* Which virtual sub-regions belong to each hemisphere */
+  const HEMISPHERE_SUBS = {
+    'Brain-cerebral_hemisphere-left': [
+      'vp-frontal-lobe', 'vp-prefrontal-cortex', 'vp-motor-cortex',
+      'vp-brocas-area', 'vp-premotor-cortex', 'vp-orbitofrontal-cortex',
+      'vp-inferior-frontal-gyrus', 'vp-cingulate-cortex',
+      'vp-parietal-lobe', 'vp-somatosensory-cortex', 'vp-angular-gyrus',
+      'vp-inferior-parietal-lobule', 'vp-superior-parietal-lobule', 'vp-precuneus',
+      'vp-temporal-lobe', 'vp-wernickes-area', 'vp-fusiform-face-area', 'vp-superior-temporal-gyrus',
+      'vp-occipital-lobe', 'vp-v1', 'vp-v2-v4'
+    ],
+    'Brain-cerebral_hemisphere-right': [
+      'vp-frontal-lobe', 'vp-prefrontal-cortex', 'vp-motor-cortex',
+      'vp-premotor-cortex', 'vp-orbitofrontal-cortex',
+      'vp-inferior-frontal-gyrus', 'vp-cingulate-cortex',
+      'vp-parietal-lobe', 'vp-somatosensory-cortex', 'vp-angular-gyrus',
+      'vp-inferior-parietal-lobule', 'vp-superior-parietal-lobule', 'vp-precuneus',
+      'vp-temporal-lobe', 'vp-fusiform-face-area', 'vp-superior-temporal-gyrus',
+      'vp-occipital-lobe', 'vp-v1', 'vp-v2-v4'
+    ]
+  };
+
+  /* Track which virtual part is active */
+
+  /* ================================================================
+     LOBE CLASSIFIERS — world-space (x,y,z) after centering+scaling.
+     Scale=0.51. Hemisphere: Y[-1.84..+4.79], Z[-4.97..+5.00]
+
+     Every boundary derived from subcortical anchor positions in this file:
+       Olfactory bulb  Y[-0.68,-0.15]  Z[3.01,4.34]  → OFC floor
+       Auditory cortex Y[-0.23,+1.55]  Z[-1.22,0.43] → Sylvian fissure ceiling
+       Pituitary       Y[-1.36,-0.60]  Z[0.33,0.85]  → inferior central
+       Amygdala        Y[-1.06,-0.33]  Z[0.48,1.27]  → inferior temporal
+
+     Major sulcal planes:
+       Central sulcus       Z ≈ 0.26  (frontal/parietal boundary)
+       Sylvian fissure      Y ≈ 1.55  (frontal+parietal above / temporal below)
+       Parieto-occipital    Z ≈ -2.50 (parietal/occipital boundary)
+
+     X is ABS-signed so same predicates work on BOTH hemispheres.
+     Broca and Wernicke use x>0 (left) since they are left-lateralised.
+  ================================================================ */
+
+  /* ================================================================
+     VERTEX GROUP SYSTEM
+     ================================================================
+     Architecture: Pre-computed vertex index lists per anatomical region.
+     Generated by build_vertex_groups.py which assigns each of the
+     191,040 (left) and 171,936 (right) hemisphere vertices to exactly
+     one anatomical region using atlas-based boundary rules.
+
+     hemiVertexGroups schema (loaded from vertex_groups.json):
+       {
+         "left":  { "vp-frontal-lobe": [0,5,12,...], ... },
+         "right": { "vp-frontal-lobe": [2,8,19,...], ... }
+       }
+
+     At load time we convert each list into a Uint8Array "paint mask"
+     for O(1) lookup: paintMask[side][region][vertIdx] = 1 or 0.
+  ================================================================ */
+
+  // Raw vertex group data loaded from JSON (null until user picks the file)
+  let hemiVertexGroups = null;
+
+  // Per-hemisphere vertex colour buffers (set up in buildMeshEntry)
+  const hemiColorData = new Map();
+
+  // Paint masks: hemiPaintMasks.get(objName).get(regionId) = Uint8Array
+  const hemiPaintMasks = new Map();
+
+  /* ================================================================
+     FILE PICKER — two files: OBJ + vertex_groups.json
+  ================================================================ */
+  let _pendingObjText = null;
+  let _pendingVgData  = null;
+
+  function onObjPicked(input) { handleFileSelect(input); }
+  function onVgPicked(input)  { /* vertex groups removed */ }
+  function _checkBothReady()  { /* no-op */ }
+  function startLoading()     { /* no-op — handleFileSelect drives loading */ }
+
+  function handleFileSelect(input) {
+    const file = input.files[0];
+    if (!file) return;
+
+    const status = document.getElementById('obj-status');
+
+    // Show loading overlay
+    const picker    = document.getElementById('file-picker');
+    const loadingEl = document.getElementById('loading');
+    picker.classList.add('fade-out');
+    setTimeout(() => { picker.style.display = 'none'; }, 500);
+    loadingEl.style.display = 'flex';
+
+    const sub = document.querySelector('.loading-sub');
+    if (sub) sub.textContent = 'Reading file…';
+
+    const reader = new FileReader();
+    reader.onprogress = ev => {
+      if (ev.lengthComputable && sub)
+        sub.textContent = 'Reading file… ' + Math.round(ev.loaded / ev.total * 100) + '%';
+    };
+    reader.onload = e => {
+      if (sub) sub.textContent = 'Parsing geometry — please wait (15–40 seconds)…';
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        try {
+          const loader = new THREE.OBJLoader();
+          const object = loader.parse(e.target.result);
+          onOBJLoaded(object);
+        } catch(err) {
+          console.error('OBJ parse error:', err);
+          if (sub) sub.textContent = '⚠ Parse failed: ' + err.message;
+        }
+      }));
+    };
+    reader.onerror = () => {
+      if (sub) sub.textContent = '⚠ Could not read file.';
+    };
+    reader.readAsText(file);
+  }
+
+  /* ================================================================
+     HEMISPHERE VERTEX COLOUR SETUP
+     Called from buildMeshEntry for hemisphere meshes.
+  ================================================================ */
+
+  function initHemisphereVertexColors() {
+    scene.updateMatrixWorld(true);
+    hemiColorData.forEach((entries, objName) => {
+      entries.forEach(e => {
+        const pos = e.mesh.geometry.attributes.position;
+        if (!pos) return;
+        const n  = pos.count;
+        const wp = new Float32Array(n * 3);
+        const v  = new THREE.Vector3();
+        for (let i = 0; i < n; i++) {
+          v.set(pos.getX(i), pos.getY(i), pos.getZ(i));
+          v.applyMatrix4(e.mesh.matrixWorld);
+          wp[i*3] = v.x; wp[i*3+1] = v.y; wp[i*3+2] = v.z;
+        }
+        e.worldPos = wp;
+      });
+    });
+
+    // Build paint masks from vertex groups if available
+    if (hemiVertexGroups) {
+      _buildPaintMasks();
+    }
+    console.log('[hemi] vertex color system ready, vertexGroups:', !!hemiVertexGroups);
+  }
+
+  function _buildPaintMasks() {
+    const sideMap = {
+      'Brain-cerebral_hemisphere-left':  'left',
+      'Brain-cerebral_hemisphere-right': 'right',
+    };
+    hemiColorData.forEach((entries, objName) => {
+      const side = sideMap[objName];
+      if (!side || !hemiVertexGroups[side]) return;
+      const groups = hemiVertexGroups[side];
+      const n = entries[0]?.colorBuf?.length / 3 || 0;
+      if (!n) return;
+
+      const masks = new Map();
+      Object.entries(groups).forEach(([region, indices]) => {
+        const mask = new Uint8Array(n);
+        (indices || []).forEach(i => { if (i < n) mask[i] = 1; });
+        masks.set(region, mask);
+      });
+      hemiPaintMasks.set(objName, masks);
+    });
+    console.log('[hemi] paint masks built for', hemiPaintMasks.size, 'hemispheres');
+  }
+
+  /* ================================================================
+     highlightRegion(regionID) — PUBLIC API
+     ================================================================
+     Two paths:
+     A) Named OBJ mesh → direct material colour (perfect accuracy)
+     B) Virtual lobe region:
+        B1) With vertex_groups.json → vertex colour paint (accurate)
+        B2) Without JSON → ShaderMaterial bounding box (approximate)
+  ================================================================ */
+
+  const overlayPool = new Map(); // fallback shader overlays
+
+  function highlightRegion(regionID) {
+    clearHighlight();
+
+    // PATH A: named OBJ mesh — colour the material directly
+    if (partMatMap.has(regionID)) {
+      const entry = PART_DB[regionID];
+      const cat   = entry ? CATEGORIES[entry.category] : null;
+      const hex   = cat ? cat.hex : 0xffffff;
+      partMatMap.get(regionID).forEach(mat => {
+        mat.color.set(new THREE.Color(hex));
+        mat.emissive.set(new THREE.Color(hex).multiplyScalar(0.55));
+        mat.transparent = false;
+        mat.opacity = 1.0;
+        mat.needsUpdate = true;
+      });
+      return;
+    }
+
+    // PATH B: system group — highlight multiple meshes simultaneously
+    if (SYSTEM_GROUPS[regionID]) {
+      const sys = SYSTEM_GROUPS[regionID];
+      if (sys.meshes.length === 0) return; // description-only (meningeal layers)
+      // First ghost everything
+      partMatMap.forEach((_, objName) => setPartVisual(objName, 'ghost'));
+      // Then highlight each constituent mesh
+      sys.meshes.forEach(meshName => {
+        const mats = partMatMap.get(meshName);
+        const meshes = partMeshMap.get(meshName);
+        if (mats) mats.forEach(mat => {
+          mat.color.set(new THREE.Color(sys.color));
+          mat.emissive.set(new THREE.Color(sys.color).multiplyScalar(0.45));
+          mat.transparent = false;
+          mat.opacity = 1.0;
+          mat.needsUpdate = true;
+        });
+        if (meshes) meshes.forEach(m => { m.visible = true; });
+      });
+      return;
+    }
+
+    // PATH C: virtual lobe region — shader overlay
+    const vp = VIRTUAL_PARTS[regionID];
+    if (!vp) { console.warn('highlightRegion: unknown regionID', regionID); return; }
+    _shaderBoxHighlight(regionID, vp);
+  }
+
+  function clearHighlight() {
+    // Clear vertex colour paints
+    hemiColorData.forEach((entries, objName) => {
+      entries.forEach(e => {
+        if (!e.colorBuf || !e.baseCol) return;
+        const n = e.colorBuf.length / 3;
+        for (let i = 0; i < n; i++) {
+          e.colorBuf[i*3]   = e.baseCol.r;
+          e.colorBuf[i*3+1] = e.baseCol.g;
+          e.colorBuf[i*3+2] = e.baseCol.b;
+        }
+        e.mesh.geometry.attributes.color.needsUpdate = true;
+      });
+    });
+    // Clear shader overlays
+    overlayPool.forEach(mesh => { scene.remove(mesh); mesh.material.dispose(); });
+    overlayPool.clear();
+    // Reset any directly-coloured OBJ meshes
+    if (selectedPart) return; // don't clear selection
+    partMatMap.forEach((_, objName) => setPartVisual(objName, 'normal'));
+  }
+
+  /* ── B1: Vertex group paint ────────────────────────────────── */
+  function _paintVertexGroup(regionID, lobeColor) {
+    const hiColor = new THREE.Color(lobeColor);
+    const dimR = 0.06, dimG = 0.05, dimB = 0.10;
+
+    const sideMap = {
+      'Brain-cerebral_hemisphere-left':  'left',
+      'Brain-cerebral_hemisphere-right': 'right',
+    };
+
+    hemiColorData.forEach((entries, objName) => {
+      const masks = hemiPaintMasks.get(objName);
+      if (!masks) return;
+
+      // Resolve the mask for this region
+      // For Broca/Wernicke: left hemisphere uses own mask,
+      // right hemisphere uses the mirrored equivalent
+      let mask = masks.get(regionID);
+      if (!mask) {
+        // Try parent: if no exact match, union sub-region masks
+        mask = _buildParentMask(regionID, masks, entries[0]?.colorBuf?.length / 3 || 0);
+      }
+      if (!mask) return;
+
+      entries.forEach(e => {
+        if (!e.colorBuf) return;
+        const n = e.colorBuf.length / 3;
+        for (let i = 0; i < n; i++) {
+          if (mask[i]) {
+            e.colorBuf[i*3]   = hiColor.r;
+            e.colorBuf[i*3+1] = hiColor.g;
+            e.colorBuf[i*3+2] = hiColor.b;
+          } else {
+            e.colorBuf[i*3]   = dimR;
+            e.colorBuf[i*3+1] = dimG;
+            e.colorBuf[i*3+2] = dimB;
+          }
+        }
+        e.mesh.geometry.attributes.color.needsUpdate = true;
+      });
+    });
+  }
+
+  // LOBE_CHILDREN: which specific sub-groups make up each parent lobe
+  const LOBE_CHILDREN = {
+    'vp-frontal-lobe':  ['vp-frontal-lobe','vp-prefrontal-cortex','vp-premotor-cortex',
+                         'vp-motor-cortex','vp-brocas-area','vp-orbitofrontal-cortex'],
+    'vp-parietal-lobe': ['vp-parietal-lobe','vp-somatosensory-cortex','vp-angular-gyrus'],
+    'vp-temporal-lobe': ['vp-temporal-lobe','vp-superior-temporal-gyrus',
+                         'vp-fusiform-face-area','vp-wernickes-area'],
+    'vp-occipital-lobe':['vp-occipital-lobe','vp-v1','vp-v2-v4'],
+  };
+
+  function _buildParentMask(regionID, masks, n) {
+    const children = LOBE_CHILDREN[regionID];
+    if (!children || !n) return null;
+    const combined = new Uint8Array(n);
+    children.forEach(child => {
+      const m = masks.get(child);
+      if (!m) return;
+      for (let i = 0; i < n; i++) if (m[i]) combined[i] = 1;
+    });
+    // Cache it for next time
+    masks.set(regionID, combined);
+    return combined;
+  }
+
+  /* ── B2: Shader bounding box fallback (no JSON loaded) ─────── */
+  const LOBE_BOUNDS_FALLBACK = {
+    'vp-frontal-lobe':              { yMin:0.40, yMax:99,   zMin:0.80,  zMax:99   },
+    'vp-prefrontal-cortex':         { yMin:1.50, yMax:99,   zMin:2.50,  zMax:99   },
+    'vp-motor-cortex':              { yMin:1.80, yMax:99,   zMin:0.20,  zMax:0.80 },
+    'vp-premotor-cortex':           { yMin:1.60, yMax:99,   zMin:0.80,  zMax:2.00 },
+    'vp-brocas-area':               { yMin:0.40, yMax:1.20, zMin:0.80,  zMax:2.50 },
+    'vp-orbitofrontal-cortex':      { yMin:-99,  yMax:0.20, zMin:1.00,  zMax:99   },
+    'vp-inferior-frontal-gyrus':    { yMin:0.40, yMax:1.40, zMin:0.80,  zMax:3.00 },
+    'vp-cingulate-cortex':          { yMin:0.50, yMax:2.20, zMin:-3.00, zMax:3.00 },
+    'vp-parietal-lobe':             { yMin:0.40, yMax:99,   zMin:-2.00, zMax:0.80 },
+    'vp-somatosensory-cortex':      { yMin:1.80, yMax:99,   zMin:-0.80, zMax:0.00 },
+    'vp-angular-gyrus':             { yMin:0.40, yMax:2.00, zMin:-2.00, zMax:-0.70},
+    'vp-inferior-parietal-lobule':  { yMin:0.40, yMax:1.80, zMin:-2.20, zMax:-0.30},
+    'vp-superior-parietal-lobule':  { yMin:2.00, yMax:99,   zMin:-2.20, zMax:0.30 },
+    'vp-precuneus':                 { yMin:1.50, yMax:3.50, zMin:-2.50, zMax:-0.50},
+    'vp-temporal-lobe':             { yMin:-99,  yMax:0.40, zMin:-2.00, zMax:2.50 },
+    'vp-wernickes-area':            { yMin:0.00, yMax:0.40, zMin:-1.80, zMax:-0.30},
+    'vp-fusiform-face-area':        { yMin:-99,  yMax:-0.30,zMin:-3.00, zMax:0.50 },
+    'vp-superior-temporal-gyrus':   { yMin:0.10, yMax:0.40, zMin:-2.50, zMax:1.50 },
+    'vp-occipital-lobe':            { yMin:-99,  yMax:99,   zMin:-99,   zMax:-2.00},
+    'vp-v1':                        { yMin:-99,  yMax:99,   zMin:-99,   zMax:-3.80},
+    'vp-v2-v4':                     { yMin:-99,  yMax:99,   zMin:-3.80, zMax:-2.00},
+  };
+
+  /* ================================================================
+     SYSTEM_GROUPS — multi-mesh system highlights.
+     Each maps a system ID to its constituent OBJ mesh names.
+     Selecting a system highlights ALL meshes simultaneously.
+  ================================================================ */
+  const SYSTEM_GROUPS = {
+    'sys-brain-stem': {
+      label: 'Brain Stem',
+      color: '#f97316',
+      meshes: [
+        'Brain-brain_stem-midbrain',
+        'Brain-brain_stem-pons',
+        'Brain-brain_stem-medulla_oblongata'
+      ],
+      desc: 'The brain stem is the stalk of neural tissue connecting the cerebral hemispheres to the spinal cord, consisting of three regions stacked from top to bottom: the midbrain, pons, and medulla oblongata. It is the brain\'s "autopilot" — controlling every vital function that keeps you alive without conscious effort: heart rate, blood pressure, breathing rhythm, swallowing, blinking, and the sleep-wake cycle. The medulla, at the very bottom, contains the cardiovascular and respiratory centres; damage here is immediately fatal. The pons (Latin: "bridge") relays signals between the cerebellum and the cortex, and contains the reticular activating system that maintains arousal and consciousness. The midbrain processes eye movements and contains the dopamine-producing substantia nigra and ventral tegmental area — whose prediction-error signals directly inspired reinforcement learning algorithms in AI, as the course explains. The brain stem also contains the nuclei of 10 of the 12 cranial nerves. Despite its small size (about 3% of brain volume), it is perhaps the most vital cubic centimetre of nervous tissue in the body — which is why traumatic brain injury to the brain stem is so frequently fatal, and why all measures of clinical brain death involve testing brain stem reflexes.'
+    },
+    'sys-limbic-system': {
+      label: 'Limbic System',
+      color: '#a855f7',
+      meshes: [
+        'Brain-limbic_system-amygdala',
+        'Brain-limbic_system-hippocampus-hippocampus',
+        'Brain-limbic_system-hippocampus-dentate_gyrus',
+        'Brain-limbic_system-hippocampus-subiculum',
+        'Brain-limbic_system-entorhinal_cortex',
+        'Brain-limbic_system-hypothalamus'
+      ],
+      desc: 'The limbic system is a ring of ancient cortical and subcortical structures wrapped around the brain stem, forming the emotional and memory core of the mammalian brain. The term "limbic" (from Latin limbus, "border") reflects its position at the border between the evolutionarily old brain stem and the newer neocortex. Its key structures include: the hippocampus (memory consolidation — the H.M. case proved this definitively, as the course describes), the amygdala (threat detection and emotional memory — triggering fight-or-flight in milliseconds, faster than conscious awareness), the hypothalamus (hormonal regulation and homeostasis), and the entorhinal cortex (the gateway between neocortex and hippocampus, through which all memories must pass). The limbic system is why emotion and memory are so deeply linked: the amygdala labels emotionally significant experiences, and this tagging dramatically enhances hippocampal consolidation — which is why you remember where you were when something shocking happened but cannot recall what you had for lunch last Tuesday. The limbic system is also where dopamine reward signals — the biological inspiration for RLHF — feed back to drive goal-directed learning. There is currently no equivalent of the limbic system in any AI architecture: no structure that emotionally colours memory, prioritises survival-relevant information, or maintains a continuous hormonal state that biases all subsequent processing.'
+    },
+    'sys-basal-ganglia': {
+      label: 'Basal Ganglia',
+      color: '#22d3ee',
+      meshes: [
+        'Brain-basal_ganglia-caudate_nucleus',
+        'Brain-basal_ganglia-putamen',
+        'Brain-basal_ganglia-globus_pallidus',
+        'Brain-basal_ganglia-nucleus_accumbens',
+        'Brain-basal_ganglia-substantia_nigra',
+        'Brain-basal_ganglia-subthalamic_nucleus'
+      ],
+      desc: 'The basal ganglia are a cluster of interconnected subcortical nuclei that form the brain\'s action selection and habit learning system. As the course explains in its Mixture of Experts chapter, the basal ganglia implement a powerful "sparse activation" principle: from the thousands of possible actions the motor cortex could execute at any moment, the basal ganglia select one and simultaneously suppress all others through a double-inhibition circuit. The key structures are: the striatum (caudate nucleus + putamen, the main input), the globus pallidus (the output — it tonically inhibits the thalamus, releasing only when told to by the striatum), the subthalamic nucleus (the "brake"), the substantia nigra (dopamine source), and the nucleus accumbens (reward and motivation). The dopamine neurons of the substantia nigra signal reward prediction errors: they fire when something is better than expected and fall silent when it is worse — a biological mechanism formalised as temporal difference learning in reinforcement learning. Parkinson\'s disease results from the loss of these dopamine neurons, causing the characteristic tremor, rigidity, and inability to initiate movement. The basal ganglia are also critical for habit formation: once a behaviour becomes habitual, the cortex hands it off to the basal ganglia, which execute it automatically — a biological analogy to caching frequently used computations.'
+    },
+    'sys-cranial-nerves': {
+      label: 'Cranial Nerves',
+      color: '#fbbf24',
+      meshes: [
+        'Brain-cranial_nerves-cranial_nerve_I_olfactory',
+        'Brain-cranial_nerves-cranial_nerve_II_optic',
+        'Brain-cranial_nerves-cranial_nerve_III_oculomotor',
+        'Brain-cranial_nerves-cranial_nerve_IV_trochlear',
+        'Brain-cranial_nerves-cranial_nerve_V_trigeminal',
+        'Brain-cranial_nerves-cranial_nerve_VI_abducens',
+        'Brain-cranial_nerves-cranial_nerve_VII_facial',
+        'Brain-cranial_nerves-cranial_nerve_VIII_vestibulocochlear',
+        'Brain-cranial_nerves-cranial_nerve_IX_glossopharyngeal',
+        'Brain-cranial_nerves-cranial_nerve_X_vagus',
+        'Brain-cranial_nerves-cranial_nerve_XI_accessory',
+        'Brain-cranial_nerves-cranial_nerve_XII_hypoglossal'
+      ],
+      desc: 'The 12 pairs of cranial nerves are the direct wiring from the brain to the head, face, and body — bypassing the spinal cord entirely. Unlike spinal nerves, which emerge from the spinal cord in a regular segmented pattern, cranial nerves emerge directly from the brain stem (except CN I and II, which attach to the forebrain). Each carries a specific combination of sensory, motor, and autonomic fibres. CN I (olfactory) uniquely bypasses the thalamus, projecting directly to the limbic system — the anatomical reason why smell triggers the most immediate emotional and memory responses. CN II (optic) is technically CNS tissue, not a true peripheral nerve. CN III, IV, VI control all eye movements. CN V (trigeminal) carries sensation from the entire face and controls chewing — the largest cranial nerve. CN VII (facial) controls all 43 facial muscles and taste from the anterior tongue. CN VIII carries hearing and balance. CN IX, X monitor blood chemistry and control swallowing. CN X (vagus, "wandering") is the anatomical basis of the gut-brain axis, descending through the chest and abdomen to innervate heart, lungs, and intestines. CN XI controls head turning. CN XII controls the tongue. Together they embody everything that Moravec\'s Paradox describes: the extraordinary biological precision behind apparently simple acts like smiling, swallowing, and hearing that no robot can yet match.'
+    },
+    'sys-meningeal-layers': {
+      label: 'Meningeal Layers',
+      color: '#94a3b8',
+      meshes: [],  // no mesh in this OBJ — description only
+      desc: 'The meninges are the three protective membrane layers that envelop the entire central nervous system — brain and spinal cord. From outermost to innermost: the dura mater (Latin: "tough mother") is a thick, leathery fibrous sheet that lines the skull and vertebral canal; the arachnoid mater (named for its spider-web-like trabeculae) is a delicate intermediate layer; and the pia mater ("tender mother") is a thin, highly vascular membrane that closely follows every fold and sulcus of the brain surface. Between the arachnoid and pia mater lies the subarachnoid space, filled with cerebrospinal fluid (CSF) — roughly 150ml of clear fluid that circulates continuously, providing buoyancy (reducing effective brain weight from ~1.4kg to ~25g), nutrient delivery, and waste clearance. The glymphatic system — a recently discovered network of fluid channels around blood vessels — uses slow-wave sleep to flush toxic proteins including amyloid-beta (associated with Alzheimer\'s disease) from the brain parenchyma into the CSF during sleep. This is why sleep deprivation accelerates amyloid accumulation. Meningitis (inflammation of the meninges) is a medical emergency because the enclosed skull space means that even slight swelling rapidly compresses brain tissue. The blood-brain barrier, maintained by specialised endothelial cells in brain capillaries, is an extension of this protective system: it prevents most pathogens, toxins, and even many drugs from entering the brain. This barrier is one reason why treating brain diseases with drugs is far more difficult than treating diseases elsewhere in the body.'
+    }
+  };
+
+  function _shaderBoxHighlight(regionID, vp) {
+    const bounds = LOBE_BOUNDS_FALLBACK[regionID];
+    if (!bounds) return;
+    const color  = vp.lobeColor;
+
+    // Broca and Wernicke are LEFT-hemisphere only — never create an overlay on right
+    const leftOnly = (regionID === 'vp-brocas-area' || regionID === 'vp-wernickes-area');
+    // Cingulate cortex is medial — constrain to inner surface (small |x|)
+    const medialOnly = (regionID === 'vp-cingulate-cortex');
+
+    const hemis = leftOnly
+      ? ['Brain-cerebral_hemisphere-left']
+      : ['Brain-cerebral_hemisphere-left', 'Brain-cerebral_hemisphere-right'];
+
+    hemis.forEach(hemiName => {
+      const srcMeshes = partMeshMap.get(hemiName);
+      if (!srcMeshes || !srcMeshes.length) return;
+      const src = srcMeshes[0];
+      src.updateMatrixWorld(true);
+
+      let xMin = leftOnly ? 0.0  : -99;
+      let xMax = leftOnly ? 99.0 :  99;
+      // Cingulate: only the medial strip close to the midline
+      if (medialOnly) {
+        xMin = hemiName.includes('left') ?  0.0 : -99;
+        xMax = hemiName.includes('left') ?  1.2 :  -0.0;
+      }
+
+      const mat = new THREE.ShaderMaterial({
+        uniforms: {
+          yMin:{value:bounds.yMin}, yMax:{value:bounds.yMax},
+          zMin:{value:bounds.zMin}, zMax:{value:bounds.zMax},
+          xMin:{value:xMin},        xMax:{value:xMax},
+          hiColor:{value:new THREE.Color(color)},
+        },
+        vertexShader:`varying vec3 wp;void main(){vec4 w=modelMatrix*vec4(position,1.);wp=w.xyz;gl_Position=projectionMatrix*viewMatrix*w;}`,
+        fragmentShader:`uniform float yMin,yMax,zMin,zMax,xMin,xMax;uniform vec3 hiColor;varying vec3 wp;void main(){if(wp.y<yMin||wp.y>yMax||wp.z<zMin||wp.z>zMax||wp.x<xMin||wp.x>xMax)discard;gl_FragColor=vec4(hiColor,0.88);}`,
+        transparent:true, side:THREE.FrontSide, depthWrite:false,
+        polygonOffset:true, polygonOffsetFactor:-3, polygonOffsetUnits:-3,
+      });
+      const ov = new THREE.Mesh(src.geometry, mat);
+      ov.matrix.copy(src.matrixWorld);
+      ov.matrixAutoUpdate = false;
+      ov.renderOrder = 999;  // draw after all opaque meshes
+      scene.add(ov);
+      overlayPool.set(hemiName + '_' + regionID, ov);
+    });
+  }
+
+  /* Legacy aliases */
+  function applyLobeHighlight(k)   { highlightRegion(k); }
+  function clearAllLobeHighlights(){ clearHighlight(); }
+  function clearLobeHighlight()    { clearHighlight(); }
+  function clearLobeOverlays()     { overlayPool.forEach(m=>{scene.remove(m);m.material.dispose();}); overlayPool.clear(); }
+  function removeLobeOverlay(n)    { const m=overlayPool.get(n); if(m){scene.remove(m);m.material.dispose();overlayPool.delete(n);} }
+
+  /* ================================================================
+     THREE.JS — SCENE GLOBALS
+  ================================================================ */
+  let scene, camera, renderer, controls;
+  let brainGroup   = null;
+  let allMeshes    = [];
+  let meshPartMap  = new Map();
+  let partMeshMap  = new Map();
+  let partMatMap   = new Map();
+
+  let hoveredPart  = null;
+  let selectedPart = null;
+  let activeSystem = null;   // set when a SYSTEM_GROUP is selected
+
+  // Camera — GSAP-driven (camTween kept so existing callers compile cleanly)
+  let camTween   = null;
+
+  // ── IdleManager state ──────────────────────────────────────────────────────
+  let _idleTimerHandle  = null;   // setTimeout handle
+  let _idlePhase        = 'off';  // 'off' | 'transitioning' | 'orbiting'
+  let _idleBrainCenter  = null;   // THREE.Vector3, computed once after load
+  const IDLE_DELAY      = 10000;  // ms before idle activates
+  const IDLE_CAM_RADIUS = 14;     // orbit radius (world units)
+  const IDLE_CAM_HEIGHT = 2;      // slight elevation above brain center
+  const IDLE_SPEED      = 0.004;  // radians per frame (~60fps → ~14 s per revolution)
+  let   _idleAngle      = 0;      // current orbit angle (radians)
+  const DEFAULT_POS    = new THREE.Vector3(0, 0, 14);
+  const DEFAULT_TARGET = new THREE.Vector3(0, 0, 0);
+
+  const mouse     = new THREE.Vector2(-9, -9);
+  const raycaster = new THREE.Raycaster();
+  let lastMouseEv = null;
+  let isMouseOver = false;
+  // Drag detection — prevent click-deselect when user is orbiting
+  let mouseDownX  = 0;
+  let mouseDownY  = 0;
+  let wasDragging = false;
+
+  /* ================================================================
+     INIT
+  ================================================================ */
+  function init () {
+    // --- Renderer ---
+    const canvas = document.getElementById('brain-canvas');
+    renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setClearColor(0x05080e, 1);
+    renderer.outputEncoding     = THREE.sRGBEncoding;
+    renderer.toneMapping        = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.1;
+    renderer.physicallyCorrectLights = true;  // light intensity in lumens, not arbitrary
+    renderer.sortObjects = true;
+
+    // --- Scene ---
+    scene = new THREE.Scene();
+
+    // --- Camera ---
+    camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.01, 500);
+    camera.position.copy(DEFAULT_POS);
+
+    // --- Orbit Controls ---
+    controls = new THREE.OrbitControls(camera, renderer.domElement);
+    controls.enableDamping    = true;
+    controls.dampingFactor    = 0.06;
+    controls.minDistance      = 1.5;
+    controls.maxDistance      = 60;
+    controls.target.copy(DEFAULT_TARGET);
+    controls.update();
+
+    // --- Lighting ---
+    setupLighting();
+
+    // --- Cancel any in-progress camera tween when user grabs controls ---
+    controls.addEventListener('start', () => {
+      if (camTween) { camTween.cancelled = true; camTween = null; }
+      IdleManager.reset();
+    });
+
+    // --- Events ---
+    window.addEventListener('resize', onResize);
+    canvas.addEventListener('mousemove',  onMouseMove);
+    canvas.addEventListener('click',      onMouseClick);
+
+    // Track drag vs click — so orbiting never deselects the active part
+    canvas.addEventListener('mousedown', e => {
+      mouseDownX  = e.clientX;
+      mouseDownY  = e.clientY;
+      wasDragging = false;
+    });
+    // mousemove is also registered as onMouseMove; this second listener just tracks drag
+    canvas.addEventListener('mousemove', e => {
+      if (Math.abs(e.clientX - mouseDownX) > 5 ||
+          Math.abs(e.clientY - mouseDownY) > 5) {
+        wasDragging = true;
+      }
+    });
+
+    canvas.addEventListener('mouseenter', () => { isMouseOver = true;  });
+    canvas.addEventListener('mouseleave', () => {
+      isMouseOver = false;
+      applyHover(null);
+      hideTooltip();
+    });
+
+    // Any interaction resets the idle timer and kills autoRotate
+    canvas.addEventListener('mousedown', () => IdleManager.reset());
+    canvas.addEventListener('mousemove', () => IdleManager.reset());
+    canvas.addEventListener('touchstart', () => IdleManager.reset(), { passive: true });
+    canvas.addEventListener('wheel',      () => IdleManager.reset());
+
+    // --- Arrow key panning ---
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', ev => keysDown.delete(ev.key));
+
+    // Idle countdown starts automatically after brain loads (in onOBJLoaded)
+    animate();
+
+    // Prevent UI panel mousedowns from cancelling camera animation
+    // or triggering canvas deselect
+    document.getElementById('panel').addEventListener('mousedown', e => e.stopPropagation());
+    document.getElementById('info-panel').addEventListener('mousedown', e => e.stopPropagation());
+
+    // Init draggable drill panel
+    initDrillDrag();
+  }
+
+  /* ================================================================
+     LIGHTING SETUP
+     Four-light rig: ambient + key + fill + rim + hemisphere
+  ================================================================ */
+  function setupLighting () {
+    /* ── Three-Point Cinematic Rig ─────────────────────────────────
+       Key light:  warm tungsten/operating-theatre white, upper right front
+       Fill light: desaturated cool blue, left, very soft
+       Rim light:  cold ice-blue, rear-low, catches clearcoat edges
+       Hemi:       simulates scattered sky/floor light bounce
+    ───────────────────────────────────────────────────────────────── */
+
+    // Minimal ambient — just enough to prevent pure black shadows
+    scene.add(new THREE.AmbientLight(0xfff0e8, 0.10));
+
+    // KEY — warm operating-theatre white, positioned upper-right-front
+    const key = new THREE.DirectionalLight(0xfff5e6, 2.2);
+    key.position.set(5, 8, 7);
+    scene.add(key);
+
+    // FILL — cool, very soft, opposite side — keeps shadows from going black
+    const fill = new THREE.DirectionalLight(0xc8dcf0, 0.35);
+    fill.position.set(-6, 3, 4);
+    scene.add(fill);
+
+    // RIM — ice-blue back light, catches clearcoat glints along silhouette
+    const rim = new THREE.DirectionalLight(0xa0d4ff, 0.9);
+    rim.position.set(-1, -3, -8);
+    scene.add(rim);
+
+    // SECONDARY RIM — subtle warm back-top to separate from background
+    const rim2 = new THREE.DirectionalLight(0xffe8c0, 0.3);
+    rim2.position.set(4, 6, -6);
+    scene.add(rim2);
+
+    // HEMISPHERE — sky (cool clinical blue) → ground (near black)
+    // Simulates scattered environmental light through a clinical environment
+    scene.add(new THREE.HemisphereLight(0xc8e0ff, 0x050810, 0.45));
+  }
+
+  function onOBJLoaded (object) {
+    brainGroup = object;
+
+    // 1. Center the raw geometry at the origin
+    const rawBox    = new THREE.Box3().setFromObject(object);
+    const rawCenter = rawBox.getCenter(new THREE.Vector3());
+    object.position.sub(rawCenter);
+
+    // 2. Scale so the longest axis ≈ 10 units
+    const rawSize   = rawBox.getSize(new THREE.Vector3());
+    const maxDim    = Math.max(rawSize.x, rawSize.y, rawSize.z);
+    const scale     = 10 / maxDim;
+    object.scale.setScalar(scale);
+
+    // 3. Re-center after scale (bounding box shifts slightly)
+    const scaledBox = new THREE.Box3().setFromObject(object);
+    object.position.sub(scaledBox.getCenter(new THREE.Vector3()));
+
+    // 4. Walk every mesh, assign materials, build lookup maps
+    object.traverse(buildMeshEntry);
+
+    // 5. Remove line primitives — the OBJ has 36 "l" directives (one per part)
+    //    that OBJLoader turns into THREE.Line objects used as annotation pointers.
+    //    We don't want them visible.
+    const toRemove = [];
+    object.traverse(child => {
+      if (child.isLine) toRemove.push(child);
+    });
+    toRemove.forEach(line => {
+      if (line.parent) line.parent.remove(line);
+      if (line.geometry) line.geometry.dispose();
+      if (line.material) line.material.dispose();
+    });
+
+    scene.add(brainGroup);
+
+    // Initialise vertex colours on hemisphere meshes (needs valid matrixWorld)
+    initHemisphereVertexColors();
+
+    // 5. Fit camera to the brain
+    const finalBox  = new THREE.Box3().setFromObject(object);
+    const finalSize = finalBox.getSize(new THREE.Vector3());
+    const fitDist   = Math.max(finalSize.x, finalSize.y, finalSize.z) * 1.8;
+    camera.position.set(0, 0, fitDist);
+    DEFAULT_POS.set(0, 0, fitDist);
+    controls.update();
+
+    // 6. Build the sidebar list
+    buildPartsList();
+    document.getElementById('panel-meta').textContent =
+      `${partMeshMap.size} structures · ${CATEGORIES.brain_stem.label} · Limbic · Basal · Cranial`;
+
+    // 7. Initialise explode system (stores original positions of all meshes)
+    initExplode();
+
+    // 8. Start idle orbit countdown now that the brain is ready
+    IdleManager.reset();
+
+    // 9. Dismiss loading overlay
+    setTimeout(() => {
+      const el = document.getElementById('loading');
+      el.classList.add('fade-out');
+      setTimeout(() => { el.style.display = 'none'; }, 750);
+    }, 400);
+  }
+
+  /* ================================================================
+     buildMeshEntry — called once per Mesh during object.traverse()
+     For hemisphere meshes: creates vertex colour material + flat
+     colour buffer RIGHT HERE (matrixWorld not needed for local coords).
+     World positions are computed later in initHemisphereVertexColors.
+  ================================================================ */
+  /* ================================================================
+     PBR MATERIAL SYSTEM
+     ─────────────────────────────────────────────────────────────────
+     makeBrainMaterial(baseColor, isHemisphere)
+       Returns a MeshPhysicalMaterial configured for organic tissue:
+       • roughness 0.35   — skin/brain surface is not perfectly rough
+       • metalness 0.0    — biological tissue has zero metallic quality
+       • clearcoat 0.6    — CSF (cerebrospinal fluid) wet sheen layer
+       • clearcoatRoughness 0.08 — fluid surface is very smooth
+       • SSS approximation via onBeforeCompile shader injection
+         (scatters light at thin edges, sulci, gyri fold tips)
+       • Procedural normal map from Perlin-noise canvas
+         (adds cortical micro-texture without any image file)
+  ================================================================ */
+
+  // ── 1. Generate a procedural normal map (no image file needed) ──────────
+  // Uses a multi-octave value noise baked to an offscreen canvas,
+  // then converted to a normal map via central-difference gradient.
+  function _makeProceduralNormalMap (size = 256, scale = 6) {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    const img = ctx.createImageData(size, size);
+
+    // Simple seeded value noise — good enough, zero dependencies
+    function hash (x, y) {
+      let n = Math.sin(x * 127.1 + y * 311.7) * 43758.5453;
+      return n - Math.floor(n);
+    }
+    function lerp (a, b, t) { return a + (b - a) * (t * t * (3 - 2 * t)); }
+    function valueNoise (x, y) {
+      const ix = Math.floor(x), iy = Math.floor(y);
+      const fx = x - ix,        fy = y - iy;
+      return lerp(
+        lerp(hash(ix,     iy),     hash(ix + 1, iy),     fx),
+        lerp(hash(ix,     iy + 1), hash(ix + 1, iy + 1), fx),
+        fy
+      );
+    }
+    // Multi-octave FBM — adds fine gyrus-like surface roughness
+    function fbm (x, y) {
+      let v = 0, amp = 0.5, freq = 1;
+      for (let i = 0; i < 5; i++) {
+        v   += valueNoise(x * freq, y * freq) * amp;
+        amp  *= 0.5;
+        freq *= 2.1;
+      }
+      return v;
+    }
+
+    // Bake height field then convert to normal via central differences
+    const eps = 1 / size;
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        const u  = (x / size) * scale;
+        const v  = (y / size) * scale;
+        const hC = fbm(u,       v);
+        const hR = fbm(u + eps, v);
+        const hU = fbm(u,       v + eps);
+        // Gradient → tangent-space normal
+        const str = 3.5;   // normal map strength
+        const nx  = (hC - hR) * str;
+        const ny  = (hC - hU) * str;
+        const nz  = 0.3;
+        // Normalise and pack into [0,255]
+        const len = Math.sqrt(nx*nx + ny*ny + nz*nz);
+        const idx = (y * size + x) * 4;
+        img.data[idx]     = Math.round((nx / len * 0.5 + 0.5) * 255);
+        img.data[idx + 1] = Math.round((ny / len * 0.5 + 0.5) * 255);
+        img.data[idx + 2] = Math.round((nz / len * 0.5 + 0.5) * 255);
+        img.data[idx + 3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(4, 4);      // tile 4× across each mesh
+    return tex;
+  }
+
+  // Generate once at startup and reuse across all meshes
+  const _brainNormalMap = _makeProceduralNormalMap(256, 5);
+
+  // ── 2. Subsurface scattering shader injection ────────────────────────────
+  // Injects a backscatter term into MeshPhysicalMaterial's fragment shader.
+  // Approximates forward-scattered light through thin tissue (sulcus walls).
+  function _injectSSS (mat, sssColor, sssStrength = 0.4, sssThickness = 0.6) {
+    mat.onBeforeCompile = (shader) => {
+      // Uniforms
+      shader.uniforms.uSSSColor    = { value: new THREE.Color(sssColor) };
+      shader.uniforms.uSSSStrength = { value: sssStrength };
+      shader.uniforms.uSSSThick    = { value: sssThickness };
+
+      // Insert uniform declarations after standard includes
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <common>',
+        `#include <common>
+        uniform vec3  uSSSColor;
+        uniform float uSSSStrength;
+        uniform float uSSSThick;`
+      );
+
+      // Add SSS term after final lighting accumulation
+      // viewDir is already in scope in Three.js PBR shader
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <tonemapping_fragment>',
+        `// ── Subsurface Scattering approximation ──────────────────
+        // Back-scatter: how much light passes THROUGH the surface
+        // toward the viewer. Strong at thin edges (normals ≈ 90° to light)
+        {
+          float wrap = 0.5;
+          vec3  sssLight = vec3(0.0);
+          // Iterate over the three directional lights approximated here
+          // as a single dominant key light direction (baked in uniform)
+          vec3  L = normalize(vec3(5.0, 8.0, 7.0));
+          vec3  V = normalize(vViewPosition);  // eye direction
+          // "Translucency" — how much backlit glow at glancing angles
+          float backScatter = pow(max(0.0, dot(-L, V)), 3.0) * uSSSStrength;
+          // Edge thickness approximation — thinner = more scatter
+          float edge = pow(1.0 - max(0.0, dot(normal, V)), 2.5) * uSSSThick;
+          sssLight = uSSSColor * (backScatter + edge * 0.5);
+          gl_FragColor.rgb += sssLight;
+        }
+        #include <tonemapping_fragment>`
+      );
+    };
+  }
+
+  // ── 3. Material factory ──────────────────────────────────────────────────
+  function makeBrainMaterial (baseColor, opts = {}) {
+    const {
+      isHemisphere    = false,
+      vertexColors    = false,
+      polygonOffset   = false,
+    } = opts;
+
+    const mat = new THREE.MeshPhysicalMaterial({
+      color:              isHemisphere ? 0xffffff : baseColor,
+      vertexColors:       vertexColors,
+
+      // ── PBR core ──────────────────────────────────────────────
+      roughness:          0.38,   // brain cortex: rough but not matte
+      metalness:          0.0,    // biological tissue — zero metallic
+
+      // ── Clearcoat (CSF wet layer) ──────────────────────────────
+      // Simulates the thin film of cerebrospinal fluid on the surface.
+      // Creates specular highlights separate from the diffuse colour.
+      clearcoat:          0.55,
+      clearcoatRoughness: 0.12,   // fluid is smooth → tight specular peak
+
+      // ── Subsurface / transmission hints ───────────────────────
+      // Not full SSS (requires WebGL2 + extra passes) but MeshPhysical
+      // uses these to soften indirect lighting at grazing angles
+      sheen:              0.0,    // silk/velvet sheen — not needed for brain
+
+      // ── Micro-detail normal map ────────────────────────────────
+      normalMap:          _brainNormalMap,
+      normalScale:        new THREE.Vector2(0.25, 0.25),
+
+      // ── Alpha / depth ──────────────────────────────────────────
+      transparent:        false,
+      opacity:            1.0,
+      depthWrite:         true,
+      side:               THREE.FrontSide,
+
+      // ── Polygon offset for layered parts ──────────────────────
+      polygonOffset:      polygonOffset,
+      polygonOffsetFactor: polygonOffset ? 1 : 0,
+      polygonOffsetUnits:  polygonOffset ? 1 : 0,
+    });
+
+    // Inject SSS — warm pinkish-red translucency (oxygenated tissue)
+    // SSS colour: mix of the base colour and a biological tissue warmth
+    const sssCol = new THREE.Color(baseColor).lerp(new THREE.Color(0xff6a4d), 0.35);
+    _injectSSS(mat, sssCol, 0.28, 0.5);
+
+    return mat;
+  }
+
+  function buildMeshEntry (child) {
+    if (!child.isMesh) return;
+
+    const parentName = child.parent ? child.parent.name : '';
+    const selfName   = child.name;
+    const objName    = parentName.startsWith('Brain-') ? parentName
+                    : selfName.startsWith('Brain-')   ? selfName
+                    : null;
+    if (!objName || !PART_DB[objName]) return;
+
+    const entry = PART_DB[objName];
+    const cat   = CATEGORIES[entry.category];
+    if (!cat) return;
+
+    // ── Weld disconnected vertices then recompute smooth normals ──
+    // OBJ exporters often produce "polygon soup" — every triangle has
+    // its own unique vertex copies with no shared indices, so
+    // computeVertexNormals() has no adjacent faces to average across
+    // and produces hard flat-shaded edges.
+    // mergeVertices() welds vertices that share the same position
+    // (within a tolerance) so adjacent faces share indices again,
+    // which lets computeVertexNormals() produce smooth shading.
+    if (THREE.BufferGeometryUtils) {
+      child.geometry = THREE.BufferGeometryUtils.mergeVertices(child.geometry, 1e-4);
+    }
+    child.geometry.computeVertexNormals();
+
+    const isHemisphere = objName.startsWith('Brain-cerebral_hemisphere-');
+    const baseCol      = new THREE.Color(cat.hex).multiplyScalar(0.65);
+
+    let mat;
+    if (isHemisphere) {
+      // ── Hemisphere: vertex-colour material ─────────────────
+      // Create the flat colour buffer NOW — geometry position IS available here.
+      const geo = child.geometry;
+      const n   = geo.attributes.position.count;
+      const buf = new Float32Array(n * 3);
+      for (let i = 0; i < n; i++) {
+        buf[i*3]   = baseCol.r;
+        buf[i*3+1] = baseCol.g;
+        buf[i*3+2] = baseCol.b;
+      }
+      const colorAttr = new THREE.BufferAttribute(buf, 3);
+      colorAttr.setUsage(THREE.DynamicDrawUsage);
+      geo.setAttribute('color', colorAttr);
+
+      // Material created WITH vertexColors:true AND the attribute already present.
+      mat = makeBrainMaterial(baseCol, { isHemisphere: true, vertexColors: true });
+      child.material = mat;
+
+      // Queue for world-position computation (needs matrixWorld, done after scene.add)
+      if (!hemiColorData.has(objName)) hemiColorData.set(objName, []);
+      hemiColorData.get(objName).push({ mesh: child, mat, colorBuf: buf, baseCol: baseCol.clone() });
+      // worldPos will be filled in by initHemisphereVertexColors
+
+    } else {
+      // ── Regular part: PBR organic material ─────────────────
+      mat = makeBrainMaterial(baseCol, { polygonOffset: true });
+      child.material = mat;
+    }
+
+    meshPartMap.set(child.uuid, objName);
+    if (!partMeshMap.has(objName)) partMeshMap.set(objName, []);
+    partMeshMap.get(objName).push(child);
+    if (!partMatMap.has(objName)) partMatMap.set(objName, []);
+    partMatMap.get(objName).push(mat);
+    allMeshes.push(child);
+  }
+
+  /* ================================================================
+     initHemisphereVertexColors
+     Called AFTER scene.add(brainGroup) so matrixWorld is valid.
+     Only computes world-space vertex positions — colour buffer was
+     already created in buildMeshEntry.
+  ================================================================ */
+  function initHemisphereVertexColors () {
+    scene.updateMatrixWorld(true);
+    let totalMeshes = 0, totalVerts = 0;
+
+    hemiColorData.forEach((entries, objName) => {
+      entries.forEach(e => {
+        const geo = e.mesh.geometry;
+        const pos = geo.attributes.position;
+        if (!pos) { console.error('No position on', objName); return; }
+
+        const n  = pos.count;
+        const wp = new Float32Array(n * 3);
+        const v  = new THREE.Vector3();
+        for (let i = 0; i < n; i++) {
+          v.set(pos.getX(i), pos.getY(i), pos.getZ(i));
+          v.applyMatrix4(e.mesh.matrixWorld);
+          wp[i*3] = v.x; wp[i*3+1] = v.y; wp[i*3+2] = v.z;
+        }
+        e.worldPos = wp;
+        totalMeshes++;
+        totalVerts += n;
+      });
+    });
+
+    console.log('[hemi init] meshes:', totalMeshes, '  total verts:', totalVerts);
+    // Quick sanity: log Z range of first entry to verify coordinate system
+    hemiColorData.forEach((entries, objName) => {
+      const e = entries[0];
+      if (!e || !e.worldPos) return;
+      let minZ = Infinity, maxZ = -Infinity, minY = Infinity, maxY = -Infinity;
+      const n = e.worldPos.length / 3;
+      for (let i = 0; i < n; i++) {
+        const y = e.worldPos[i*3+1], z = e.worldPos[i*3+2];
+        if (y < minY) minY = y; if (y > maxY) maxY = y;
+        if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
+      }
+      console.log('[hemi init]', objName, 'Y['+minY.toFixed(2)+','+maxY.toFixed(2)+'] Z['+minZ.toFixed(2)+','+maxZ.toFixed(2)+']');
+    });
+  }
+
+  /* ================================================================
+     EXPLODED VIEW
+     ─────────────────────────────────────────────────────────────────
+     initExplode()   — call once after OBJ loads
+     updateExplode() — call on slider input (0–100)
+
+     Math:
+       worldCenter = bounding box centre of entire brainGroup
+       For each mesh:
+         localCenter  = centre of that mesh's own bounding box
+         direction    = normalise(localCenter − worldCenter)
+         offset       = direction × (maxRadius × factor)
+       mesh.position = originalPosition + offset
+  ================================================================ */
+
+  // Stores per-mesh explode data: { mesh, original, direction }
+  const _explodeData = [];
+
+  function initExplode () {
+    _explodeData.length = 0;
+    if (!brainGroup) return;
+
+    // World-space centre of the whole brain
+    const worldBox    = new THREE.Box3().setFromObject(brainGroup);
+    const worldCentre = worldBox.getCenter(new THREE.Vector3());
+    const worldRadius = worldBox.getSize(new THREE.Vector3()).length() * 0.5;
+
+    // Walk every tracked mesh (allMeshes already populated by buildMeshEntry)
+    allMeshes.forEach(mesh => {
+      // Mesh's own world-space centre
+      const meshBox     = new THREE.Box3().setFromObject(mesh);
+      const meshCentre  = meshBox.getCenter(new THREE.Vector3());
+
+      // Direction from world centre → mesh centre (normalised)
+      const dir = meshCentre.clone().sub(worldCentre);
+      if (dir.lengthSq() < 1e-6) dir.set(0, 1, 0); // safety: meshes at exact centre go up
+      dir.normalize();
+
+      _explodeData.push({
+        mesh,
+        original:  mesh.position.clone(),   // position in LOCAL (group) space
+        direction: dir,
+        radius:    worldRadius,
+      });
+    });
+
+    // Show the explode slider now that data is ready
+    const panel = document.getElementById('explode-panel');
+    if (panel) panel.style.display = 'flex';
+  }
+
+  function updateExplode (value) {
+    const factor = Number(value) / 100;   // 0 → assembled, 1 → fully exploded
+    const MAX_SPREAD = 5;                 // world-unit maximum offset
+
+    // Invalidate brain centre cache — it moves as parts explode
+    _idleBrainCenter = null;
+
+    _explodeData.forEach(({ mesh, original, direction }) => {
+      const offset = direction.clone().multiplyScalar(factor * MAX_SPREAD);
+      mesh.position.copy(original).add(offset);
+    });
+
+    // Also reset slider to 0 if user re-assembles, so idle view looks correct
+    if (factor === 0) {
+      const slider = document.getElementById('explode-slider');
+      if (slider) slider.style.setProperty('--pct', '0%');
+    }
+  }
+
+  function buildPartsList () {
+    const listEl = document.getElementById('parts-list');
+    listEl.innerHTML = '';
+
+    const catOrder = ['cerebral_cortex', 'structures', 'brain_stem', 'limbic_system', 'basal_ganglia', 'cranial_nerves'];
+
+    catOrder.forEach(catKey => {
+      const cat = CATEGORIES[catKey];
+      if (!cat) return;
+
+      // Collect parts in this category that were actually loaded
+      const parts = [];
+      partMeshMap.forEach((_, objName) => {
+        const d = PART_DB[objName];
+        if (d && d.category === catKey) parts.push({ objName, d });
+      });
+      if (parts.length === 0) return;
+
+      // Sort alphabetically by label
+      parts.sort((a, b) => a.d.label.localeCompare(b.d.label));
+
+      // Section wrapper
+      const section = document.createElement('div');
+      section.className = 'cat-section';
+
+      // Header row (click to collapse)
+      const header = document.createElement('div');
+      header.className = 'cat-header';
+      header.innerHTML = `
+        <div class="cat-dot" style="background:${cat.color}; color:${cat.color};
+             box-shadow: 0 0 5px ${cat.color}55;"></div>
+        <span class="cat-label">${cat.label}</span>
+        <span class="cat-badge">${parts.length}</span>
+        <span class="cat-chevron">▾</span>`;
+
+      // Items container — max-height drives the CSS transition
+      const itemsWrap = document.createElement('div');
+      itemsWrap.className = 'cat-items';
+      const rowH = 36;
+      itemsWrap.style.maxHeight = `${parts.length * rowH + 8}px`;
+
+      header.addEventListener('click', () => {
+        const collapsed = itemsWrap.classList.toggle('is-collapsed');
+        header.classList.toggle('is-collapsed', collapsed);
+      });
+
+      // Part rows
+      parts.forEach(({ objName, d }) => {
+        const row = document.createElement('div');
+        row.className = 'part-item';
+        row.dataset.obj = objName;
+        row.innerHTML = `
+          <div class="part-pip" style="background:${cat.color}; color:${cat.color};"></div>
+          <span class="part-label">${d.label}</span>`;
+
+        row.addEventListener('click', () => selectPart(objName));
+        itemsWrap.appendChild(row);
+      });
+
+      section.appendChild(header);
+      section.appendChild(itemsWrap);
+      listEl.appendChild(section);
+    });
+
+    // Build systems overview section
+    const sysEl = document.getElementById('systems-list');
+    if (sysEl) {
+      sysEl.style.display = 'block';
+      // Remove any previous system rows
+      sysEl.querySelectorAll('.part-item').forEach(el => el.remove());
+      Object.entries(SYSTEM_GROUPS).forEach(([sysId, sys]) => {
+        const row = document.createElement('div');
+        row.className = 'part-item';
+        row.dataset.obj = sysId;
+        row.innerHTML = `
+          <div class="part-pip" style="background:${sys.color};color:${sys.color}"></div>
+          <span class="part-label">${sys.label}</span>`;
+        row.addEventListener('click', () => selectVirtualPart(sysId));
+        sysEl.appendChild(row);
+      });
+    }
+  }
+
+  /* ================================================================
+     MATERIAL STATE HELPERS
+     ----------------------------------------------------------------
+     States for individual parts: 'normal' | 'hover' | 'selected'
+     X-ray mode: when a part is selected, ALL other parts become
+     nearly transparent (ghost), letting the selected one pop.
+  ================================================================ */
+
+  // Apply a state to one specific part's materials
+  // Apply a state to one specific part's materials AND meshes
+  function setPartVisual (objName, state) {
+    const mats   = partMatMap.get(objName);
+    const meshes = partMeshMap.get(objName);
+    if (!mats) return;
+    const entry  = PART_DB[objName];
+    const cat    = entry ? CATEGORIES[entry.category] : null;
+    const hex    = cat ? cat.hex : 0x888888;
+    const isHemi = objName.startsWith('Brain-cerebral_hemisphere-');
+
+    // Ghost = very faint transparent — brain reads as a dim ghost
+    if (state === 'ghost') {
+      if (meshes) meshes.forEach(m => { m.visible = true; });
+      mats.forEach(mat => {
+        mat.color.set(new THREE.Color(hex).multiplyScalar(0.4));
+        mat.emissive.set(0x000000);
+        mat.emissiveIntensity = 0;
+        mat.transparent  = true;
+        mat.opacity      = 0.08;
+        mat.depthWrite   = false;
+        mat.clearcoat    = 0;     // no clearcoat on ghosts — reduces visual noise
+        mat.side         = THREE.FrontSide;
+        mat.needsUpdate  = true;
+      });
+      return;
+    }
+
+    if (meshes) meshes.forEach(m => { m.visible = true; });
+
+    mats.forEach(mat => {
+      if (state === 'normal') {
+        mat.color.set(isHemi ? 0xffffff : new THREE.Color(hex).multiplyScalar(0.65));
+        mat.emissive.set(0x000000);
+        mat.emissiveIntensity = 0;
+        mat.transparent  = false;
+        mat.opacity      = 1.0;
+        mat.depthWrite   = true;
+        mat.clearcoat    = 0.55;
+        mat.side         = THREE.FrontSide;
+        mat.needsUpdate  = true;
+
+      } else if (state === 'hover') {
+        mat.color.set(isHemi ? 0xffffff : new THREE.Color(hex).multiplyScalar(0.88));
+        // Mild emissive + boosted clearcoat = wet glint on hover
+        mat.emissive.set(isHemi ? new THREE.Color(0x1a3a5a) : new THREE.Color(hex).multiplyScalar(0.22));
+        mat.emissiveIntensity = 1.0;
+        mat.transparent  = false;
+        mat.opacity      = 1.0;
+        mat.depthWrite   = true;
+        mat.clearcoat    = 0.85;   // boost CSF sheen on hover
+        mat.side         = THREE.FrontSide;
+        mat.needsUpdate  = true;
+
+      } else if (state === 'selected') {
+        mat.color.set(isHemi ? 0xffffff : new THREE.Color(hex));
+        mat.emissive.set(isHemi ? new THREE.Color(0x0d2d4a) : new THREE.Color(hex).multiplyScalar(0.45));
+        mat.emissiveIntensity = 1.0;
+        mat.transparent  = false;
+        mat.opacity      = 1.0;
+        mat.depthWrite   = true;
+        mat.clearcoat    = 1.0;   // full CSF sheen on selected part
+        mat.side         = THREE.FrontSide;
+        mat.needsUpdate  = true;
+      }
+    });
+  }
+
+  // Apply X-ray effect: ghost everything except the selected part
+  // Exception: keep the OTHER hemisphere visible so lobe highlights show on both
+  function applyXray (selectedObjName) {
+    const isSelectedHemi = selectedObjName.startsWith('Brain-cerebral_hemisphere-');
+    partMatMap.forEach((_, objName) => {
+      if (objName === selectedObjName) {
+        setPartVisual(objName, 'selected');
+      } else if (isSelectedHemi && objName.startsWith('Brain-cerebral_hemisphere-')) {
+        // Keep the other hemisphere at normal opacity so lobe highlights are visible
+        setPartVisual(objName, 'normal');
+      } else {
+        setPartVisual(objName, 'ghost');
+      }
+    });
+  }
+
+  // Restore all parts to normal appearance
+  function clearXray () {
+    partMatMap.forEach((_, objName) => {
+      setPartVisual(objName, 'normal');
+    });
+    hoveredPart = null;
+  }
+
+  /* ================================================================
+     HOVER  (only active when nothing is selected)
+  ================================================================ */
+  function applyHover (objName) {
+    if (selectedPart) return;   // X-ray mode takes over when something selected
+
+    // When a system group is active, only allow hover on the system's own meshes
+    if (activeSystem) {
+      const sys = SYSTEM_GROUPS[activeSystem];
+      if (sys && objName && !sys.meshes.includes(objName)) return;
+    }
+
+    if (hoveredPart === objName) return;
+
+    if (hoveredPart) setPartVisual(hoveredPart, activeSystem ? 'ghost' : 'normal');
+    hoveredPart = objName;
+    if (hoveredPart) setPartVisual(hoveredPart, 'hover');
+  }
+
+  /* ================================================================
+     SELECT
+  ================================================================ */
+  function selectPart (objName) {
+    // Always clear system group and lobe overlays first
+    activeSystem = null;
+    clearAllLobeHighlights();
+
+    // Deselect previous
+    if (selectedPart) {
+      document.querySelectorAll('.part-item.is-selected')
+               .forEach(el => el.classList.remove('is-selected'));
+    }
+
+    selectedPart = objName;
+
+    if (selectedPart) {
+      applyXray(selectedPart);
+
+      const sideRow = document.querySelector(`.part-item[data-obj="${CSS.escape(objName)}"]`);
+      if (sideRow) {
+        sideRow.classList.add('is-selected');
+        sideRow.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
+
+      showInfoPanel(objName);
+      showSelectedTag(objName);
+
+      if (HEMISPHERE_SUBS[objName]) {
+        showDrillPanel(objName);
+      } else {
+        hideDrillPanel();
+      }
+    } else {
+      clearXray();
+      hideInfoPanel();
+      hideSelectedTag();
+    }
+  }
+
+  /* ================================================================
+     DESELECT / DISMISS — clears ALL selection state at once.
+     Called by the Dismiss button, canvas click on empty space,
+     and resetView. Works correctly regardless of whether a regular
+     part, a system group, or a lobe chip was previously active.
+  ================================================================ */
+  function deselectPart () {
+    // 1. Stop any active system highlight
+    if (activeSystem) {
+      activeSystem = null;
+      clearHighlight();           // restores all ghost → normal
+    }
+
+    // 2. Stop any active lobe overlay
+    clearAllLobeHighlights();
+
+    // 3. Clear drill chips
+    document.querySelectorAll('.drill-chip.is-active')
+             .forEach(el => el.classList.remove('is-active'));
+
+    // 4. Clear sidebar selection highlight
+    document.querySelectorAll('.part-item.is-selected')
+             .forEach(el => el.classList.remove('is-selected'));
+
+    // 5. Clear regular mesh selection and restore all visuals
+    if (selectedPart) {
+      selectedPart = null;
+      clearXray();               // sets all meshes back to 'normal'
+    }
+
+    // 6. Ensure all meshes are visible and at normal opacity
+    //    (catches edge cases where both activeSystem and selectedPart were set)
+    partMatMap.forEach((_, objName) => {
+      const meshes = partMeshMap.get(objName);
+      if (meshes) meshes.forEach(m => { m.visible = true; });
+      setPartVisual(objName, 'normal');
+    });
+
+    // 7. Hide UI panels
+    hideDrillPanel();
+    hideInfoPanel();
+    hideSelectedTag();
+  }
+
+  /* ================================================================
+     INFO PANEL
+  ================================================================ */
+  function showInfoPanel (objName) {
+    const d   = PART_DB[objName];
+    const cat = d ? CATEGORIES[d.category] : null;
+    if (!d || !cat) return;
+
+    document.getElementById('info-crumb').innerHTML =
+      `<span class="info-crumb-cat" style="color:${cat.color}">${cat.label}</span>`;
+    document.getElementById('info-title').textContent = d.label;
+    document.getElementById('info-desc').textContent  = d.desc;
+    document.getElementById('info-panel').classList.add('is-visible');
+  }
+
+  function hideInfoPanel () {
+    document.getElementById('info-panel').classList.remove('is-visible');
+  }
+
+  /* ================================================================
+     SELECTED TAG (floating chip near top-center)
+  ================================================================ */
+  function showSelectedTag (objName) {
+    const d   = PART_DB[objName];
+    const cat = d ? CATEGORIES[d.category] : null;
+    if (!d || !cat) return;
+
+    document.getElementById('st-dot').style.background = cat.color;
+    document.getElementById('st-dot').style.boxShadow  = `0 0 6px ${cat.color}`;
+    document.getElementById('st-label').textContent    = d.label.toUpperCase();
+    document.getElementById('selected-tag').classList.add('is-visible');
+  }
+
+  function hideSelectedTag () {
+    document.getElementById('selected-tag').classList.remove('is-visible');
+  }
+
+  /* ================================================================
+     TOOLTIP
+  ================================================================ */
+  function showTooltip (ev, objName) {
+    const d   = PART_DB[objName];
+    const cat = d ? CATEGORIES[d.category] : null;
+    if (!d || !cat) return;
+
+    document.getElementById('tt-name').textContent  = d.label;
+    const ttCat = document.getElementById('tt-cat');
+    ttCat.textContent  = cat.label;
+    ttCat.style.color  = cat.color;
+
+    positionTooltip(ev);
+    document.getElementById('tooltip').classList.add('is-visible');
+  }
+
+  function positionTooltip (ev) {
+    const el  = document.getElementById('tooltip');
+    const x   = ev.clientX + 14;
+    const y   = ev.clientY - 52;
+    el.style.left = `${Math.min(x, window.innerWidth  - 190)}px`;
+    el.style.top  = `${Math.max(y, 10)}px`;
+  }
+
+  function hideTooltip () {
+    document.getElementById('tooltip').classList.remove('is-visible');
+  }
+
+  /* ================================================================
+     CAMERA FOCUS — smooth tween that yields to user immediately
+  ================================================================ */
+
+  /* ================================================================
+     CINEMATIC CAMERA — pure JS eased tween, zero external dependencies.
+     Replaces GSAP. Uses power2.inOut easing, runs via rAF timing.
+  ================================================================ */
+  function _gsapCamTo (toPos, toTarget, duration = 0.7, _ease, onComplete) {
+    // Cancel any in-progress tween
+    if (camTween) { camTween.cancelled = true; }
+    camTween = null;
+
+    const durationMs = duration * 1000;
+    const startTime  = performance.now();
+    const fromPos    = camera.position.clone();
+    const fromTarget = controls.target.clone();
+
+    // power2.inOut easing  (matches GSAP 'power2.inOut')
+    function easeInOut (t) {
+      return t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+    }
+
+    const tween = { cancelled: false };
+    camTween = tween;
+
+    function step (now) {
+      if (tween.cancelled) return;
+      const t = Math.min((now - startTime) / durationMs, 1);
+      const e = easeInOut(t);
+      camera.position.lerpVectors(fromPos, toPos, e);
+      controls.target.lerpVectors(fromTarget, toTarget, e);
+      controls.update();
+      if (t < 1) {
+        requestAnimationFrame(step);
+      } else {
+        camTween = null;
+        if (onComplete) onComplete();
+      }
+    }
+    requestAnimationFrame(step);
+  }
+
+  function focusOnPart (objName) {
+    const meshes = partMeshMap.get(objName);
+    if (!meshes || meshes.length === 0) return;
+    const box = new THREE.Box3();
+    meshes.forEach(m => box.union(new THREE.Box3().setFromObject(m)));
+    const center = box.getCenter(new THREE.Vector3());
+    const size   = box.getSize(new THREE.Vector3());
+    const radius = Math.max(size.x, size.y, size.z);
+    const dir    = camera.position.clone().sub(controls.target).normalize();
+    _gsapCamTo(center.clone().add(dir.multiplyScalar(Math.max(radius * 3.8, 1.5))), center, 0.85);
+  }
+
+  function focusOnSelected () {
+    if (selectedPart) {
+      // Regular mesh selection — focus on that mesh
+      focusOnPart(selectedPart);
+    } else if (activeSystem) {
+      // System group — focus on the bounding box of all constituent meshes
+      const sys = SYSTEM_GROUPS[activeSystem];
+      if (!sys || !sys.meshes.length) return;
+      const box = new THREE.Box3();
+      sys.meshes.forEach(name => {
+        const meshes = partMeshMap.get(name);
+        if (meshes) meshes.forEach(m => box.expandByObject(m));
+      });
+      if (box.isEmpty()) return;
+      const center = box.getCenter(new THREE.Vector3());
+      const size   = box.getSize(new THREE.Vector3());
+      const radius = Math.max(size.x, size.y, size.z);
+      const dir    = camera.position.clone().sub(controls.target).normalize();
+      _gsapCamTo(center.clone().add(dir.multiplyScalar(Math.max(radius * 3.8, 2))), center, 0.85);
+    }
+  }
+
+  /* ================================================================
+     IdleManager
+     ─────────────────────────────────────────────────────────────────
+     After IDLE_DELAY ms of no interaction:
+       1. Smoothly transition camera to a centred "home" view (2 s)
+       2. Enable controls.autoRotate for a slow planet orbit
+
+     Any interaction kills autoRotate and restarts the timer.
+     Call IdleManager.reset() on every user event.
+     Call IdleManager.tick()  once per frame.
+  ================================================================ */
+  const IdleManager = (() => {
+    const DELAY        = 10000;  // ms before idle activates
+    const ORBIT_SPEED  = 0.4;   // degrees per frame (OrbitControls unit)
+
+    let timer     = null;
+    let active    = false;       // true while orbiting
+
+    // Compute and cache the brain's world-space bounding-box centre
+    function _centre () {
+      if (_idleBrainCenter) return _idleBrainCenter;
+      if (!brainGroup) return new THREE.Vector3();
+      _idleBrainCenter = new THREE.Box3()
+        .setFromObject(brainGroup)
+        .getCenter(new THREE.Vector3());
+      return _idleBrainCenter;
+    }
+
+    function _activate () {
+      if (!brainGroup) return;          // brain not loaded yet
+      active = true;
+
+      const centre = _centre();
+      // Target position: centred on brain, slightly elevated, same distance as DEFAULT_POS
+      const dist = DEFAULT_POS.length();
+      const toPos = new THREE.Vector3(centre.x, centre.y + 1.5, centre.z + dist);
+
+      // Smooth 2-second transition then enable autoRotate
+      _gsapCamTo(toPos, centre.clone(), 2.0, null, () => {
+        if (active) {
+          controls.autoRotate      = true;
+          controls.autoRotateSpeed = ORBIT_SPEED;
+        }
+      });
+    }
+
+    function reset () {
+      // Stop orbit immediately
+      controls.autoRotate = false;
+      if (camTween) { camTween.cancelled = true; camTween = null; }
+      active = false;
+      clearTimeout(timer);
+      // Only start countdown when the brain is actually loaded
+      if (brainGroup) timer = setTimeout(_activate, DELAY);
+    }
+
+    function stop () {
+      controls.autoRotate = false;
+      if (camTween) { camTween.cancelled = true; camTween = null; }
+      active = false;
+      clearTimeout(timer);
+    }
+
+    // tick() kept for API compatibility — autoRotate is handled by OrbitControls itself
+    function tick () {}
+
+    return { reset, stop, tick };
+  })();
+
+
+  function toggleDrillCollapse () {
+    const panel = document.getElementById('drill-panel');
+    const btn   = document.getElementById('drill-toggle-btn');
+    const collapsed = panel.classList.toggle('is-collapsed');
+    btn.textContent = collapsed ? '+' : '−';
+    btn.title       = collapsed ? 'Expand' : 'Minimise';
+  }
+
+  /* ================================================================
+     DRILL PANEL — draggable header
+  ================================================================ */
+  function initDrillDrag () {
+    const panel  = document.getElementById('drill-panel');
+    const handle = document.getElementById('drill-drag-handle');
+    let dragging = false, startX = 0, startY = 0, origL = 0, origT = 0;
+
+    // Only start drag on the handle background, NOT on the buttons
+    handle.addEventListener('mousedown', e => {
+      if (e.target.closest('.drill-hbtn')) return;
+      dragging = true;
+      startX = e.clientX; startY = e.clientY;
+      const rect = panel.getBoundingClientRect();
+      origL = rect.left; origT = rect.top;
+
+    }, { capture: false });
+
+    document.addEventListener('mousemove', e => {
+      if (!dragging) return;
+      const newL = Math.max(0, Math.min(origL + e.clientX - startX, window.innerWidth  - panel.offsetWidth));
+      const newT = Math.max(0, Math.min(origT + e.clientY - startY, window.innerHeight - panel.offsetHeight));
+      panel.style.left = newL + 'px';
+      panel.style.top  = newT + 'px';
+    });
+    document.addEventListener('mouseup', () => { dragging = false; });
+  }
+
+  /* ================================================================
+     DRILL PANEL — show / hide
+  ================================================================ */
+  function showDrillPanel (hemisphereObjName) {
+    const subs = HEMISPHERE_SUBS[hemisphereObjName];
+    if (!subs) return;
+
+    const isLeft = hemisphereObjName.includes('left');
+    document.getElementById('drill-title').textContent =
+      (isLeft ? 'Left' : 'Right') + ' Hemisphere';
+
+    const panel = document.getElementById('drill-panel');
+    panel.classList.remove('is-collapsed');
+    document.getElementById('drill-toggle-btn').textContent = '−';
+
+    // Group by lobe
+    const lobeMap = new Map();
+    subs.forEach(key => {
+      const vp = VIRTUAL_PARTS[key];
+      if (!vp) return;
+      if (!lobeMap.has(vp.lobe)) lobeMap.set(vp.lobe, []);
+      lobeMap.get(vp.lobe).push({ key, vp });
+    });
+
+    const body = document.getElementById('drill-body');
+    body.innerHTML = `<div style="padding:8px 14px 4px;font-size:0.62rem;color:rgba(251,191,36,0.8);font-family:'Space Mono',monospace;letter-spacing:0.05em;border-bottom:1px solid rgba(255,255,255,0.05);margin-bottom:4px">⚠ Lobe regions are approximate overlays.<br>The 36 subcortical parts below highlight precisely.</div>`;
+
+    // Single delegated click listener on drill-body
+    body.onclick = (e) => {
+      e.stopPropagation();  // stop bubbling to canvas/panel listeners
+      const chip = e.target.closest('.drill-chip');
+      if (chip && chip.dataset.vpkey) {
+        selectVirtualPart(chip.dataset.vpkey);
+      }
+    };
+
+    lobeMap.forEach((items, lobeName) => {
+      const lobeColor = items[0].vp.lobeColor;
+
+      const lobeHeader = document.createElement('div');
+      lobeHeader.className = 'drill-lobe-header';
+      lobeHeader.innerHTML = `
+        <div class="drill-lobe-bar" style="background:${lobeColor}"></div>
+        <span class="drill-lobe-name" style="color:${lobeColor}">${lobeName}</span>
+        <span class="drill-lobe-chevron">▾</span>`;
+
+      const itemsWrap = document.createElement('div');
+      itemsWrap.className = 'drill-lobe-items';
+
+      lobeHeader.onclick = (e) => {
+        e.stopPropagation();
+        const col = itemsWrap.classList.toggle('collapsed');
+        lobeHeader.classList.toggle('collapsed', col);
+      };
+
+      items.forEach(({ key, vp: v }) => {
+        const chip = document.createElement('div');
+        chip.className = 'drill-chip';
+        chip.dataset.vpkey = key;
+        chip.innerHTML = `
+          <div class="drill-chip-dot" style="background:${lobeColor};color:${lobeColor}"></div>
+          <span class="drill-chip-label">${v.label}</span>`;
+        itemsWrap.appendChild(chip);
+      });
+
+      body.appendChild(lobeHeader);
+      body.appendChild(itemsWrap);
+    });
+
+    panel.classList.add('is-visible');
+  }
+
+  function hideDrillPanel () {
+    document.getElementById('drill-panel').classList.remove('is-visible');
+    document.querySelectorAll('.drill-chip.is-active')
+             .forEach(el => el.classList.remove('is-active'));
+    activeVirtualPart = null;
+    clearLobeOverlays();
+  }
+
+  /* ================================================================
+     LOBE HIGHLIGHTING — ShaderMaterial overlay approach
+     Instead of modifying vertex colours (unreliable), we clone each
+     hemisphere mesh and give it a ShaderMaterial that discards
+     fragments OUTSIDE the lobe's world-space bounding box, leaving
+     only the lobe region visible as a bright coloured overlay.
+  ================================================================ */
+
+  // Map: hemisphereObjName → THREE.Mesh (the overlay clone)
+  const lobeOverlayMeshes = new Map();
+
+  function createLobeOverlay (hemisphereObjName) {
+    // Remove any existing overlay for this hemisphere
+    removeLobeOverlay(hemisphereObjName);
+
+    const srcMeshes = partMeshMap.get(hemisphereObjName);
+    if (!srcMeshes || srcMeshes.length === 0) return;
+
+    // We use the first (usually only) mesh as the source geometry
+    const srcMesh = srcMeshes[0];
+
+    // Custom shader: colours fragments whose world-space position falls
+    // inside [yMin,yMax] × [zMin,zMax]; discards others (alpha=0)
+    const mat = new THREE.ShaderMaterial({
+      uniforms: {
+        yMin:      { value: -99.0 },
+        yMax:      { value:  99.0 },
+        zMin:      { value: -99.0 },
+        zMax:      { value:  99.0 },
+        // Extra optional X constraint for left-only areas (Broca/Wernicke)
+        xMin:      { value: -99.0 },
+        xMax:      { value:  99.0 },
+        lobeColor: { value: new THREE.Color(0xffffff) },
+      },
+      vertexShader: `
+        varying vec3 vWorldPos;
+        void main() {
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWorldPos = wp.xyz;
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: `
+        uniform float yMin, yMax, zMin, zMax, xMin, xMax;
+        uniform vec3 lobeColor;
+        varying vec3 vWorldPos;
+        void main() {
+          if (vWorldPos.y < yMin || vWorldPos.y > yMax ||
+              vWorldPos.z < zMin || vWorldPos.z > zMax ||
+              vWorldPos.x < xMin || vWorldPos.x > xMax) {
+            discard;
+          }
+          gl_FragColor = vec4(lobeColor, 0.82);
+        }
+      `,
+      transparent: true,
+      side: THREE.FrontSide,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    });
+
+    const overlay = new THREE.Mesh(srcMesh.geometry, mat);
+    overlay.matrix.copy(srcMesh.matrixWorld);
+    overlay.matrixAutoUpdate = false;
+    scene.add(overlay);
+    lobeOverlayMeshes.set(hemisphereObjName, overlay);
+    return overlay;
+  }
+
+  function removeLobeOverlay (hemisphereObjName) {
+    const mesh = lobeOverlayMeshes.get(hemisphereObjName);
+    if (mesh) { scene.remove(mesh); if (mesh.material) mesh.material.dispose(); }
+    lobeOverlayMeshes.delete(hemisphereObjName);
+  }
+
+  function clearLobeOverlays () {
+    lobeOverlayMeshes.forEach((_, objName) => removeLobeOverlay(objName));
+  }
+
+  /* ================================================================
+     LOBE BOUNDS — world-space bounding boxes per classifier key.
+     These are evaluated by the ShaderMaterial uniforms.
+     Derived from real OBJ subcortical anchor positions.
+     Scale=0.51, centred at raw Y=7.07, Z=-0.01
+  ================================================================ */
+  /* ================================================================
+     LOBE_BOUNDS — world-space shader uniforms for each virtual region.
+
+     Sources: NCBI NBK575742, StatPearls NBK549789, TeachMeAnatomy,
+              Britannica, Kenhub — all agree on three sulcal planes:
+
+       Lateral sulcus (Sylvian fissure) = Y ≈ +1.55
+         → above = frontal & parietal  |  below = temporal
+
+       Central sulcus                  = Z ≈ +0.30
+         → anterior (+Z) = frontal     |  posterior (−Z) = parietal
+
+       Parieto-occipital sulcus        = Z ≈ −2.50
+         → anterior = parietal         |  posterior = occipital
+
+     Anchored to OBJ subcortical structures (scale=0.51):
+       Auditory cortex top  Y=+1.55 → Sylvian fissure ceiling
+       Olfactory bulb       Z=+3..+4.3, Y=−0.7..−0.15 → sits on OFC
+  ================================================================ */
+  /* ================================================================
+     LOBE_BOUNDS — world-space shader uniforms.
+     Scale=0.51. Hemisphere: Y[-1.84,+4.79] Z[-4.97,+5.00]
+
+     Three sulcal planes from BrainFacts.org + NCBI + OBJ anchors:
+       Sylvian (lateral) fissure : Y = +1.55  (auditory cortex top)
+       Central sulcus            : Z = +0.80  (frontal=anterior 40%)
+       Parieto-occipital sulcus  : Z = -2.00  (occipital=posterior 30%)
+
+     Document: "Frontal=front above eyes | Parietal=top behind frontal
+                Occipital=back | Temporal=sides at/below eye level
+                Cerebellum tucked under occipital at the very back"
+  ================================================================ */
+  /* ================================================================
+     LOBE_BOUNDS — ShaderMaterial uniforms for overlay highlighting.
+
+     Coordinate system (world space after scale=0.51 normalisation):
+       +Z = anterior (front)   −Z = posterior (back)
+       +Y = superior (top)     −Y = inferior (bottom)
+       +X = left hemi          −X = right hemi
+
+     Three anatomical sulcal planes (verified against OBJ anchors):
+     ┌─────────────────────────────────────────────────────────────┐
+     │ Sylvian (lateral) fissure  Y ≈ +0.40                       │
+     │   → above (Y>0.4) = frontal & parietal cortex              │
+     │   → below (Y<0.4) = temporal cortex                        │
+     │   NOTE: Y=1.55 was the SEPARATE auditory cortex mesh top,  │
+     │   NOT the Sylvian fissure on the outer hemisphere surface   │
+     │                                                             │
+     │ Central sulcus              Z ≈ +0.80                      │
+     │   → anterior (+Z) = frontal lobe                           │
+     │   → posterior (−Z) = parietal lobe                         │
+     │                                                             │
+     │ Parieto-occipital sulcus    Z ≈ −2.00                      │
+     │   → anterior = parietal; posterior = occipital             │
+     └─────────────────────────────────────────────────────────────┘
+
+     Source cross-reference:
+       "Frontal = front, above eyes"         → Z>0.8 AND Y>0.4
+       "Temporal = sides, at/below eyes"     → Y<0.4  (eye level Y≈0)
+       "Parietal = top, behind frontal"      → Y>0.4 AND Z[−2,0.8]
+       "Occipital = back"                    → Z<−2
+       "Cerebellum under occipital at back"  → confirms Z=−2 boundary
+       OFC "above eyes/orbital surface"      → Y<0.2 AND Z>1.0
+  ================================================================ */
+  const LOBE_BOUNDS = {
+    // ── FRONTAL LOBE ─────────────────────────────────────────
+    // Lateral+superior surface: above Sylvian AND anterior to central sulcus
+    // (frontal lobe covers the top-front quarter of the hemisphere)
+    'vp-frontal-lobe':            { yMin:  0.40, yMax:   99, zMin:  0.80, zMax:   99, xMin: -99, xMax: 99 },
+
+    // Prefrontal: most anterior, superior to inferior frontal sulcus
+    'vp-prefrontal-cortex':       { yMin:  1.50, yMax:   99, zMin:  2.50, zMax:   99, xMin: -99, xMax: 99 },
+
+    // Motor cortex (precentral gyrus): ANTERIOR face of central sulcus, superior
+    'vp-motor-cortex':            { yMin:  1.80, yMax:   99, zMin:  0.20, zMax:  0.80, xMin: -99, xMax: 99 },
+
+    // Premotor: between motor and prefrontal, superior surface
+    'vp-premotor-cortex':         { yMin:  1.60, yMax:   99, zMin:  0.80, zMax:  2.00, xMin: -99, xMax: 99 },
+
+    // Broca's area: inferior frontal gyrus, LEFT hemisphere
+    // Located BETWEEN Sylvian fissure (Y≈0.4) and inferior frontal sulcus (Y≈1.2)
+    // and in the mid-anterior frontal Z range
+    'vp-brocas-area':             { yMin:  0.40, yMax:  1.20, zMin:  0.80, zMax:  2.50, xMin:  0.0, xMax: 99 },
+
+    // OFC: INFERIOR (bottom) surface of frontal lobe
+    // "orbital surface" sits directly above orbits/olfactory bulbs
+    // Olfactory bulb: Y[-0.68,-0.15] Z[3.0,4.3] → OFC is just behind/above that
+    'vp-orbitofrontal-cortex':    { yMin:  -99,  yMax:  0.20, zMin:  1.00, zMax:   99, xMin: -99, xMax: 99 },
+
+    // ── PARIETAL LOBE ─────────────────────────────────────────
+    // Above Sylvian, posterior to central sulcus, anterior to parieto-occipital
+    'vp-parietal-lobe':           { yMin:  0.40, yMax:   99, zMin: -2.00, zMax:  0.80, xMin: -99, xMax: 99 },
+
+    // Somatosensory (postcentral gyrus): posterior face of central sulcus, superior
+    'vp-somatosensory-cortex':    { yMin:  1.80, yMax:   99, zMin: -0.80, zMax:  0.00, xMin: -99, xMax: 99 },
+
+    // Angular gyrus: posterior parietal, inferior parietal lobule
+    'vp-angular-gyrus':           { yMin:  0.40, yMax:  2.00, zMin: -2.00, zMax: -0.70, xMin: -99, xMax: 99 },
+
+    // ── TEMPORAL LOBE ─────────────────────────────────────────
+    // Below Sylvian fissure — the lateral/inferior face of the hemisphere
+    // "at and below the level of the eyes" → Y < 0.4
+    'vp-temporal-lobe':           { yMin:  -99,  yMax:  0.40, zMin: -2.00, zMax:  2.50, xMin: -99, xMax: 99 },
+
+    // Wernicke's area: posterior STG, left hemisphere
+    // Just below Sylvian, posterior to auditory cortex area
+    'vp-wernickes-area':          { yMin:  0.00, yMax:  0.40, zMin: -1.80, zMax: -0.30, xMin:  0.0, xMax: 99 },
+
+    // Fusiform face area: inferior temporal, near hemisphere floor
+    'vp-fusiform-face-area':      { yMin:  -99,  yMax: -0.30, zMin: -3.00, zMax:  0.50, xMin: -99, xMax: 99 },
+
+    // Superior temporal gyrus: top of temporal lobe (just below Sylvian fissure)
+    'vp-superior-temporal-gyrus': { yMin:  0.10, yMax:  0.40, zMin: -2.50, zMax:  1.50, xMin: -99, xMax: 99 },
+
+    // ── OCCIPITAL LOBE ────────────────────────────────────────
+    // "Back of brain" — posterior to parieto-occipital sulcus
+    'vp-occipital-lobe':          { yMin:  -99,  yMax:   99, zMin:  -99,  zMax: -2.00, xMin: -99, xMax: 99 },
+
+    // V1 (primary visual cortex): posterior occipital pole, calcarine region
+    'vp-v1':                      { yMin:  -99,  yMax:   99, zMin:  -99,  zMax: -3.80, xMin: -99, xMax: 99 },
+
+    // V2/V4: intermediate visual areas, just anterior to V1
+    'vp-v2-v4':                   { yMin:  -99,  yMax:   99, zMin: -3.80, zMax: -2.00, xMin: -99, xMax: 99 },
+  };
+
+
+
+
+  function selectVirtualPart (key) {
+    // Handle system groups (Brain Stem, Limbic, etc.)
+    if (SYSTEM_GROUPS[key]) {
+      const sys = SYSTEM_GROUPS[key];
+      // Clear any previous selection
+      clearAllLobeHighlights();
+      if (selectedPart) deselectPart();
+
+      // Highlight active row in sidebar
+      document.querySelectorAll('.part-item').forEach(el => {
+        el.classList.toggle('is-selected', el.dataset.obj === key);
+      });
+
+      // Show info panel
+      const crumb = document.getElementById('info-crumb');
+      const title = document.getElementById('info-title');
+      const desc  = document.getElementById('info-desc');
+      const panel = document.getElementById('info-panel');
+      const body  = document.querySelector('.info-body');
+      if (crumb) crumb.innerHTML = `<span class="info-crumb-cat" style="color:${sys.color}">Brain System</span>`;
+      if (title) title.textContent = sys.label;
+      if (desc)  desc.textContent  = sys.desc;
+      if (panel) panel.classList.add('is-visible');
+      if (body)  body.scrollTop = 0;
+
+      // Highlight the meshes
+      activeSystem = key;
+      highlightRegion(key);
+      return;
+    }
+
+    // Clear any active system when selecting a lobe region
+    activeSystem = null;
+
+    const vp = VIRTUAL_PARTS[key];
+    if (!vp) { console.warn('selectVirtualPart: unknown key', key); return; }
+
+    document.querySelectorAll('.drill-chip').forEach(el => {
+      el.classList.toggle('is-active', el.dataset.vpkey === key);
+    });
+
+    const crumb = document.getElementById('info-crumb');
+    const title = document.getElementById('info-title');
+    const desc  = document.getElementById('info-desc');
+    const panel = document.getElementById('info-panel');
+    const body  = document.querySelector('.info-body');
+
+    if (crumb) crumb.innerHTML = `<span class="info-crumb-cat" style="color:${vp.lobeColor}">${vp.lobe}</span>`;
+    if (title) title.textContent = vp.label;
+    if (desc)  desc.textContent  = vp.desc;
+    if (panel) panel.classList.add('is-visible');
+    if (body)  body.scrollTop = 0;
+
+    applyLobeHighlight(key);
+  }
+
+
+  function resetView () {
+    IdleManager.stop();
+    // Re-assemble brain if exploded
+    const slider = document.getElementById('explode-slider');
+    if (slider && slider.value !== '0') {
+      slider.value = 0;
+      slider.style.setProperty('--pct', '0%');
+      const val = document.getElementById('explode-val');
+      if (val) val.textContent = '0%';
+      updateExplode(0);
+    }
+    _gsapCamTo(DEFAULT_POS.clone(), DEFAULT_TARGET.clone(), 0.9, null);
+    deselectPart();
+    hideDrillPanel();
+    IdleManager.reset();
+  }
+
+  /* ================================================================
+     SEARCH / FILTER
+  ================================================================ */
+  function filterParts (query) {
+    const q    = query.toLowerCase().trim();
+    let   hits = 0;
+
+    document.querySelectorAll('.part-item').forEach(row => {
+      const label  = row.querySelector('.part-label').textContent.toLowerCase();
+      const show   = !q || label.includes(q);
+      row.classList.toggle('is-hidden', !show);
+      if (show) hits++;
+    });
+
+    document.getElementById('panel-meta').textContent =
+      q ? `${hits} of ${partMeshMap.size} structures` : `${partMeshMap.size} structures`;
+
+    // When searching, expand all categories so results are visible
+    if (q) {
+      document.querySelectorAll('.cat-items')
+               .forEach(el => el.classList.remove('is-collapsed'));
+      document.querySelectorAll('.cat-header')
+               .forEach(el => el.classList.remove('is-collapsed'));
+    }
+  }
+
+  /* ================================================================
+     MOUSE EVENTS
+     Mouse position is stored here; actual raycasting happens in
+     the animation loop to avoid doing it more than once per frame.
+  ================================================================ */
+  /* ================================================================
+     KEYBOARD — Arrow keys pan smoothly (velocity-based, held key)
+  ================================================================ */
+  const keysDown = new Set();
+
+  function onKeyDown (ev) {
+    if (ev.target.tagName === 'INPUT') return;
+    if (['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(ev.key)) {
+      keysDown.add(ev.key);
+      ev.preventDefault();
+    }
+  }
+
+  function _tickArrowPan () {
+    if (keysDown.size === 0) return;
+
+    const dist = camera.position.distanceTo(controls.target);
+    const step = dist * 0.012; // smooth per-frame speed
+
+    const right = new THREE.Vector3();
+    const up    = new THREE.Vector3();
+    right.crossVectors(camera.getWorldDirection(new THREE.Vector3()), camera.up).normalize();
+    up.copy(camera.up).normalize();
+
+    const delta = new THREE.Vector3();
+    if (keysDown.has('ArrowLeft'))  delta.addScaledVector(right, -step);
+    if (keysDown.has('ArrowRight')) delta.addScaledVector(right,  step);
+    if (keysDown.has('ArrowUp'))    delta.addScaledVector(up,     step);
+    if (keysDown.has('ArrowDown'))  delta.addScaledVector(up,    -step);
+
+    camera.position.add(delta);
+    controls.target.add(delta);
+  }
+
+  function onMouseMove (ev) {
+    lastMouseEv = ev;
+    isMouseOver = true;
+    mouse.x = (ev.clientX / window.innerWidth)  *  2 - 1;
+    mouse.y = (ev.clientY / window.innerHeight)  * -2 + 1;
+
+    // Keep tooltip position in sync even while controls animate
+    if (document.getElementById('tooltip').classList.contains('is-visible')) {
+      positionTooltip(ev);
+    }
+  }
+
+  function onMouseClick (ev) {
+    // If the user was dragging (orbiting), ignore the click entirely
+    if (wasDragging) { wasDragging = false; return; }
+
+    mouse.x = (ev.clientX / window.innerWidth)  *  2 - 1;
+    mouse.y = (ev.clientY / window.innerHeight)  * -2 + 1;
+
+    raycaster.setFromCamera(mouse, camera);
+    const hits = raycaster.intersectObjects(allMeshes, false);
+
+    if (hits.length > 0) {
+      const objName = meshPartMap.get(hits[0].object.uuid);
+      if (objName) {
+        if (selectedPart === objName) deselectPart();
+        else                          selectPart(objName);
+        return;
+      }
+    }
+    // Clicked actual empty space (not a drag) → deselect everything
+    activeSystem = null;
+    clearAllLobeHighlights();
+    // Clear system row selection
+    document.querySelectorAll('.part-item.is-selected')
+             .forEach(el => el.classList.remove('is-selected'));
+    hideInfoPanel();
+    deselectPart();
+  }
+
+  /* ================================================================
+     RESIZE
+  ================================================================ */
+  function onResize () {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+  }
+
+  /* ================================================================
+     ANIMATION LOOP
+  ================================================================ */
+  function animate () {
+    requestAnimationFrame(animate);
+
+    // --- IdleManager: handles the slow planet-orbit when user is AFK ---
+    IdleManager.tick();
+
+    // --- Smooth arrow-key pan ---
+    _tickArrowPan();
+
+    controls.update();
+
+    // --- Per-frame raycasting for hover detection ---
+    if (isMouseOver && allMeshes.length > 0) {
+      raycaster.setFromCamera(mouse, camera);
+
+      const castTargets = selectedPart
+        ? (partMeshMap.get(selectedPart) || allMeshes)
+        : allMeshes;
+
+      const hits    = raycaster.intersectObjects(castTargets, false);
+      const objName = hits.length > 0 ? meshPartMap.get(hits[0].object.uuid) : null;
+
+      if (!selectedPart) {
+        if (objName) {
+          applyHover(objName);
+          if (lastMouseEv) showTooltip(lastMouseEv, objName);
+          renderer.domElement.style.cursor = 'pointer';
+        } else {
+          applyHover(null);
+          hideTooltip();
+          renderer.domElement.style.cursor = 'default';
+        }
+      } else {
+        if (objName === selectedPart && lastMouseEv) {
+          showTooltip(lastMouseEv, objName);
+          renderer.domElement.style.cursor = 'pointer';
+        } else {
+          hideTooltip();
+          renderer.domElement.style.cursor = 'default';
+        }
+      }
+    }
+
+    // Clean, clinical render — no post-processing
+    renderer.render(scene, camera);
+  }
+
+  /* ================================================================
+     KICK-OFF
+  ================================================================ */
+  window.selectVirtualPart = selectVirtualPart;
+  init();
+  </script>
+</body>
+</html>
